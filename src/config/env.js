@@ -1,11 +1,22 @@
-require('dotenv').config();
+import 'dotenv/config';
+import { z } from 'zod';
 
-module.exports = {
-  databaseUrl: process.env.DATABASE_URL,
-  jwtAccessSecret: process.env.JWT_ACCESS_SECRET,
-  jwtRefreshSecret: process.env.JWT_REFRESH_SECRET,
-  telegramBotToken: process.env.TELEGRAM_BOT_TOKEN,
-  mlServiceBaseUrl: process.env.ML_SERVICE_BASE_URL,
-  port: process.env.PORT || 4000,
-  nodeEnv: process.env.NODE_ENV || 'development',
-};
+const schema = z.object({
+    PORT: z.coerce.number().default(4000),
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    DATABASE_URL: z.url(),
+    JWT_SECRET: z.string().min(32),
+    FRONTEND_URL: z.url(),
+    BOT_URL: z.url(),
+    BOT_SHARED_SECRET: z.string().min(1),
+    UPLOAD_DIR: z.string().default('./uploads'),
+});
+
+const parsed = schema.safeParse(process.env);
+
+if (!parsed.success) {
+    console.error('Invalid environment variables:', z.flattenError(parsed.error).fieldErrors);
+    process.exit(1);
+}
+
+export const env = parsed.data;

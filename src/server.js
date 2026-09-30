@@ -1,13 +1,11 @@
-require('dotenv').config();
-const http = require('http');
-const app = require('./app');
-const { initSockets } = require('./sockets');
-
-const PORT = process.env.PORT || 4000;
+import http from 'node:http';
+import { app } from './app.js';
+import { env } from './config/env.js';
+import { initSocket } from './socket/index.js';
 
 const server = http.createServer(app);
-initSockets(server);
+initSocket(server);
 
-server.listen(PORT, () => {
-  console.log(`red-drop-backend listening on port ${PORT}`);
+server.listen(env.PORT, () => {
+  console.log(`Red Drop API listening on http://localhost:${env.PORT}`);
 });
