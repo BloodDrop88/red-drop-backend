@@ -2,6 +2,8 @@ import { AppError } from '../utils/errors.js';
 import { eligibleFrom } from '../utils/eligibility.js';
 import * as usersRepository from '../repositories/usersRepository.js';
 import * as donorProfilesRepository from '../repositories/donorProfilesRepository.js';
+import * as membershipsRepository from '../repositories/membershipsRepository.js';
+import * as telegramRepository from '../repositories/telegramRepository.js';
 
 // Display only: confirm the claim before publishing it (domain-rules.md).
 const LIVES_PER_DONATION = 3;
@@ -23,10 +25,23 @@ function toDonor(profile) {
     };
 }
 
+function toMembership(membership) {
+    if (!membership) return null;
+    return {
+        organizationId: membership.org_id,
+        organizationName: membership.org_name,
+        role: membership.role,
+        status: membership.status,
+        title: membership.title,
+    };
+}
+
 export async function getMe(userId) {
-    const [user, donorProfile] = await Promise.all([
+    const [user, donorProfile, membership, telegramLink] = await Promise.all([
         usersRepository.findUserById(userId),
         donorProfilesRepository.findDonorProfile(userId),
+        membershipsRepository.findCurrentMembership(userId),
+        telegramRepository.findLink(userId),
     ]);
     if (!user) throw new AppError(404, 'USER_NOT_FOUND', 'This account no longer exists.');
 
@@ -36,7 +51,7 @@ export async function getMe(userId) {
         contact: user.contact,
         platformRole: user.platform_role,
         donor: toDonor(donorProfile),
-        telegram: { linked: false, username: null },
-        membership: null, // filled in once org_memberships exists
+        telegram: { linked: Boolean(telegramLink?.active), username: telegramLink?.username ?? null },
+        membership: toMembership(membership),
     };
 }

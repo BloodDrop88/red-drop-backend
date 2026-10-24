@@ -1,0 +1,10 @@
+import { Router } from 'express';
+import { requireBotSecret } from '../middleware/botAuth.js';
+import * as botController from '../controllers/botController.js';
+
+// Called only by the red-drop-bot service, never by browsers.
+export const botRoutes = Router();
+
+botRoutes.use(requireBotSecret);
+botRoutes.post('/link', botController.link);
+botRoutes.post('/unlink', botController.unlink);

@@ -1,0 +1,112 @@
+import { query } from '../config/db.js';
+
+// Every read returns the request with its hospital, owner names and the distance from the viewer.
+// $1 and $2 are always the viewer's lat and lng (NULL when unknown, which makes distance_km NULL).
+const SELECT_REQUEST = `
+    SELECT r.*,
+           h.name AS hospital_name, h.address AS hospital_address, h.phone AS hospital_phone,
+           h.lat AS hospital_lat, h.lng AS hospital_lng,
+           owner_org.name AS owner_org_name,
+           owner.name AS owner_user_name,
+           core.distance_km($1, $2, h.lat, h.lng) AS distance_km
+    FROM core.blood_requests r
+    JOIN core.organizations h ON h.id = r.hospital_org_id
+    LEFT JOIN core.organizations owner_org ON owner_org.id = r.owner_org_id
+    JOIN identity.users owner ON owner.id = r.owner_user_id`;
+
+const BY_URGENCY_THEN_NEWEST = `
+    ORDER BY CASE r.urgency WHEN 'critical' THEN 0 WHEN 'urgent' THEN 1 ELSE 2 END, r.created_at DESC`;
+
+export async function findOpenFeed({ lat, lng }) {
+    const { rows } = await query(
+        `${SELECT_REQUEST}
+         WHERE r.status IN ('verified', 'responding') AND r.expires_at > now()
+         ${BY_URGENCY_THEN_NEWEST}
+         LIMIT 50`,
+        [lat, lng],
+    );
+    return rows;
+}
+
+export async function findById(id, { lat, lng }) {
+    const { rows } = await query(`${SELECT_REQUEST} WHERE r.id = $3`, [lat, lng, id]);
+    return rows[0] ?? null;
+}
+
+// Requests the user posted, plus every request posted by their organization.
+export async function findOwnedBy({ userId, orgId }, { lat, lng }) {
+    const { rows } = await query(
+        `${SELECT_REQUEST}
+         WHERE r.owner_user_id = $3 OR ($4::uuid IS NOT NULL AND r.owner_org_id = $4)
+         ORDER BY r.created_at DESC
+         LIMIT 100`,
+        [lat, lng, userId, orgId],
+    );
+    return rows;
+}
+
+export async function findForAdmin(statuses, { lat, lng }) {
+    const { rows } = await query(
+        `${SELECT_REQUEST}
+         WHERE $3::text[] IS NULL OR r.status = ANY($3)
+         ORDER BY r.created_at DESC
+         LIMIT 200`,
+        [lat, lng, statuses],
+    );
+    return rows;
+}
+
+export async function insertRequest(values) {
+    const { rows } = await query(
+        `INSERT INTO core.blood_requests
+             (owner_user_id, owner_org_id, hospital_org_id, blood_type, urgency, units_needed, notes,
+              status, verified_at, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text,
+                 CASE WHEN $8::text = 'verified' THEN now() END,
+                 CASE WHEN $8::text = 'verified' THEN now() + make_interval(hours => $9) END)
+         RETURNING id`,
+        [
+            values.ownerUserId,
+            values.ownerOrgId,
+            values.hospitalOrgId,
+            values.bloodType,
+            values.urgency,
+            values.unitsNeeded,
+            values.notes,
+            values.status,
+            values.deadlineHours,
+        ],
+    );
+    return rows[0].id;
+}
+
+// The guarded updates below change a row only if it is still in one of `fromStatuses`.
+// Zero rows back means the request does not exist or has already moved on, so the caller returns 404 or 409.
+
+export async function verifyRequest(id, { fromStatuses, verifiedBy, deadlineHours }) {
+    const { rows } = await query(
+        `UPDATE core.blood_requests
+         SET status = 'verified', verified_at = now(), verified_by = $3,
+             expires_at = now() + make_interval(hours => $4), updated_at = now()
+         WHERE id = $1 AND status = ANY($2)
+         RETURNING id`,
+        [id, fromStatuses, verifiedBy, deadlineHours],
+    );
+    return rows[0]?.id ?? null;
+}
+
+export async function closeRequest(id, { fromStatuses, status, rejectReason = null }) {
+    const { rows } = await query(
+        `UPDATE core.blood_requests
+         SET status = $3, reached_stage = status, reject_reason = $4, closed_at = now(), updated_at = now()
+         WHERE id = $1 AND status = ANY($2)
+         RETURNING id`,
+        [id, fromStatuses, status, rejectReason],
+    );
+    return rows[0]?.id ?? null;
+}
+
+export async function findStatus(id) {
+    const { rows } = await query('SELECT status FROM core.blood_requests WHERE id = $1', [id]);
+    return rows[0]?.status ?? null;
+}

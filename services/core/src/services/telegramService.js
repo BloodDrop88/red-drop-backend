@@ -1,0 +1,44 @@
+import { randomBytes } from 'node:crypto';
+import { env } from '../config/env.js';
+import { withTransaction } from '../config/db.js';
+import { AppError } from '../utils/errors.js';
+import * as telegramRepository from '../repositories/telegramRepository.js';
+import * as usersRepository from '../repositories/usersRepository.js';
+
+// Long enough to switch to Telegram and tap Start, short enough that a leaked link soon stops working.
+const LINK_TOKEN_MINUTES = 15;
+
+export async function createLinkToken(userId) {
+    // Telegram's start parameter allows A-Z, a-z, 0-9, _ and - (base64url), up to 64 characters.
+    const token = randomBytes(24).toString('base64url');
+    const row = await telegramRepository.insertLinkToken(token, userId, LINK_TOKEN_MINUTES);
+    return {
+        token,
+        deepLink: `https://t.me/${env.TELEGRAM_BOT_USERNAME}?start=${token}`,
+        expiresAt: row.expires_at,
+    };
+}
+
+export async function unlinkUser(userId) {
+    await telegramRepository.deleteLinkForUser(userId);
+}
+
+// Called by the bot when someone opens the deep link and taps Start.
+export async function linkChat({ token, chatId, username }) {
+    const userId = await withTransaction(async (client) => {
+        const row = await telegramRepository.lockToken(client, token);
+        if (!row || row.used_at || new Date(row.expires_at) <= new Date()) {
+            throw new AppError(410, 'LINK_TOKEN_INVALID', 'This link has expired. Open Red Drop and tap Connect Telegram again.');
+        }
+        await telegramRepository.markTokenUsed(client, token);
+        await telegramRepository.saveLink(client, { userId: row.user_id, chatId, username });
+        return row.user_id;
+    });
+    const user = await usersRepository.findUserById(userId);
+    return { linked: true, firstName: user.name.split(' ')[0] };
+}
+
+// Called by the bot for /unlink.
+export async function unlinkChat(chatId) {
+    return { unlinked: await telegramRepository.deleteLinkForChat(chatId) };
+}

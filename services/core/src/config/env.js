@@ -9,6 +9,8 @@ const schema = z.object({
     FRONTEND_URL: z.url(),
     BOT_URL: z.url(),
     BOT_SHARED_SECRET: z.string().min(1),
+    // Used to build the t.me/<username>?start=<token> link for connecting Telegram.
+    TELEGRAM_BOT_USERNAME: z.string().min(1).default('RedDropKH_bot'),
     UPLOAD_DIR: z.string().default('./uploads'),
 });
 

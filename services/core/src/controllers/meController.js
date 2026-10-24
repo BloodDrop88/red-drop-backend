@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { BLOOD_TYPES } from '../utils/blood.js';
 import * as usersService from '../services/usersService.js';
 import * as donorService from '../services/donorService.js';
+import * as telegramService from '../services/telegramService.js';
 
 const donorProfileSchema = z
     .object({
@@ -36,4 +37,12 @@ export async function patchAvailability(req, res) {
     const { available } = availabilitySchema.parse(req.body);
     await donorService.setAvailability(req.user.id, available);
     res.json(await usersService.getMe(req.user.id));
+}
+export async function createTelegramLinkToken(req, res) {
+    res.status(201).json(await telegramService.createLinkToken(req.user.id));
+}
+
+export async function deleteTelegram(req, res) {
+    await telegramService.unlinkUser(req.user.id);
+    res.status(204).end();
 }
