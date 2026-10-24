@@ -1,11 +1,9 @@
 import http from 'node:http';
 import { app } from './app.js';
 import { env } from './config/env.js';
-import { initSocket } from './socket/index.js';
 
 const server = http.createServer(app);
-initSocket(server);
 
 server.listen(env.PORT, () => {
-  console.log(`Red Drop API listening on http://localhost:${env.PORT}`);
+    console.log(`Red Drop auth service listening on http://localhost:${env.PORT}`);
 });

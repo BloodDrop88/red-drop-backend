@@ -1,41 +1,22 @@
 {
   "name": "red-drop-backend",
   "version": "1.0.0",
-  "description": "",
-  "main": "src/server.js",
+  "private": true,
+  "description": "Red Drop backend: API gateway, auth service and core service",
+  "type": "module",
   "scripts": {
-    "dev": "nodemon src/server.js",
-    "start": "node src/server.js",
-    "test": "node --test",
-    "migrate": "node src/db/migrate.js",
-    "lint": "eslint ."
+    "install:all": "npm install --prefix services/gateway && npm install --prefix services/auth && npm install --prefix services/core",
+    "dev": "concurrently -n gateway,auth,core -c cyan,green,magenta \"npm run dev --prefix services/gateway\" \"npm run dev --prefix services/auth\" \"npm run dev --prefix services/core\"",
+    "migrate": "npm run migrate --prefix services/auth && npm run migrate --prefix services/core"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/BloodDrop88/red-drop-backend.git"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "module",
-  "bugs": {
-    "url": "https://github.com/BloodDrop88/red-drop-backend/issues"
-  },
-  "homepage": "https://github.com/BloodDrop88/red-drop-backend#readme",
-  "dependencies": {
-    "bcrypt": "^6.0.0",
-    "cors": "^2.8.6",
-    "dotenv": "^18.0.4",
-    "express": "^5.2.1",
-    "jsonwebtoken": "^9.0.3",
-    "node-cron": "^4.6.0",
-    "pg": "^8.23.0",
-    "socket.io": "^4.8.4",
-    "zod": "^4.6.5"
+  "engines": {
+    "node": "24.x"
   },
   "devDependencies": {
-    "eslint": "^10.11.0",
-    "nodemon": "^3.1.14",
-    "prettier": "^3.9.9"
+    "concurrently": "^10.0.6"
   }
 }
