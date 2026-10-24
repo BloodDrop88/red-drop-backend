@@ -27,6 +27,10 @@ export function errorHandler(err, req, res, next) {
         return res.status(400).json({ error: { code: 'INVALID_JSON', message: 'Request body is not valid JSON.' } });
     }
 
+    if (err.type === 'entity.too.large'){
+        return res.status(413).json({error: { code: 'PAYLOAD_TOO_LARGE', message: "Request body is too large." }})
+    }
+
     console.error(err);
     res.status(500).json({ error: { code: 'INTERNAL', message: 'Something went wrong.' } });
 }
