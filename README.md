@@ -15,7 +15,7 @@ Frontend ──HTTP/WS──> gateway :4000 ──┬──> auth :4001   (signu
 | auth | `services/auth` | Accounts and login. Issues JWTs. |
 | core | `services/core` | Every business rule in `docs/domain-rules.md`: profiles, organizations, requests, responses, walk-ins, jobs, realtime. Checks JWTs with the shared `JWT_SECRET`. |
 
-Each service has its own `package.json`, `.env`, migrations and deploy, and can be run, changed and redeployed on its own.
+Each service has its own `package.json`, `.env` and migrations, runs as its own process, and can be run, changed and deployed on its own.
 
 ## Data ownership
 - One Supabase Postgres database, one schema per service: `identity` (auth) and `core` (core).
@@ -36,11 +36,19 @@ npm run dev          # starts gateway, auth and core together with nodemon
 Each service needs its own `.env` (copy `.env.example` in its folder). `JWT_SECRET` must be identical in auth and core.
 Call everything through the gateway: `http://localhost:4000/api/v1/...`. Health checks: `/health` on each port.
 
-## Deploy (Render)
-Three web services from this repo, region Singapore, build `npm install`, start `npm start`, health check `/health`:
+`npm start` runs all three the way production does (`scripts/start-all.js`): plain `node`, no file watching, gateway on `PORT`, auth on 4001 and core on 4002.
 
-| Render service | Root directory | Environment |
-|---|---|---|
-| gateway (public URL for the frontend) | `services/gateway` | `NODE_ENV`, `FRONTEND_URL`, `AUTH_SERVICE_URL`, `CORE_SERVICE_URL` |
-| auth | `services/auth` | `NODE_ENV`, `DATABASE_URL`, `JWT_SECRET` |
-| core | `services/core` | `NODE_ENV`, `DATABASE_URL`, `JWT_SECRET`, `FRONTEND_URL`, `BOT_URL`, `BOT_SHARED_SECRET` |
+## Deploy (Render)
+All three services run on **one** Render web service, as three processes started by `scripts/start-all.js`. On Render's free plan a sleeping service is not woken by a request from another Render service, so separate free services return 502 after 15 idle minutes. On one instance the gateway reaches auth and core over localhost, and one outside request wakes everything.
+
+| Setting | Value |
+|---|---|
+| Root directory | (blank, the repo root) |
+| Region | Singapore |
+| Build command | `npm install && npm run build` |
+| Start command | `npm start` |
+| Health check path | `/health` |
+| Environment | `NODE_ENV`, `DATABASE_URL`, `JWT_SECRET`, `FRONTEND_URL`, `BOT_URL`, `BOT_SHARED_SECRET` |
+
+`PORT` is set by Render and goes to the gateway. `AUTH_SERVICE_URL` and `CORE_SERVICE_URL` are set by `start-all.js`.
+With a paid plan (no sleeping), each folder can instead be its own Render service with its root directory set to `services/<service>`.
