@@ -11,10 +11,14 @@ export function normalizeContact(raw) {
     }
 
     const digits = value.replace(/[\s\-().]/g, '');
-    let phone = null;
-    if (digits.startsWith('+855')) phone = digits;
-    else if (digits.startsWith('855')) phone = `+${digits}`;
-    else if (digits.startsWith('0')) phone = `+855${digits.slice(1)}`;
+    let national = null;
+    if (digits.startsWith('+855')) national = digits.slice(4);
+    else if (digits.startsWith('855')) national = digits.slice(3);
+    else if (digits.startsWith('0')) national = digits.slice(1);
 
+    // People often keep the local leading 0 after the country code (+855 012 345 678), so drop it.
+    if (national?.startsWith('0')) national = national.slice(1);
+
+    const phone = national ? `+855${national}` : null;
     return phone && PHONE_RE.test(phone) ? phone : null;
 }
