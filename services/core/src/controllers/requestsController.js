@@ -16,12 +16,17 @@ const locationQuery = z
         path: ['lat'],
     });
 
+// Sent as JSON, or as multipart/form-data when a document is attached (then every field arrives as text).
 const createSchema = z.object({
     bloodType: z.enum(BLOOD_TYPES, { error: 'Choose the blood type needed.' }),
     urgency: z.enum(URGENCIES, { error: 'Choose how urgent it is.' }),
-    unitsNeeded: z.number({ error: 'Enter how many units are needed.' }).int().min(1).max(20, 'Ask for 20 units or fewer.'),
+    unitsNeeded: z.coerce
+        .number({ error: 'Enter how many units are needed.' })
+        .int()
+        .min(1, 'Ask for at least 1 unit.')
+        .max(20, 'Ask for 20 units or fewer.'),
     // Not needed for active staff: their organization is the hospital.
-    hospitalId: z.uuid('Choose a hospital from the list.').optional(),
+    hospitalId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid('Choose a hospital from the list.').optional()),
     notes: z.string().trim().max(500, 'Keep notes under 500 characters.').optional(),
 });
 
@@ -51,8 +56,15 @@ export async function getOne(req, res) {
 }
 
 export async function create(req, res) {
-    const input = createSchema.parse(req.body);
-    res.status(201).json(await requestsService.createRequest(req.user.id, input));
+    const input = createSchema.parse(req.body ?? {});
+    // Set by the upload middleware when the form had a `document` file.
+    const document = req.file ? { buffer: req.file.buffer, originalName: req.file.originalname } : null;
+    res.status(201).json(await requestsService.createRequest(req.user.id, input, document));
+}
+
+export async function documentLink(req, res) {
+    const { id } = idParams.parse(req.params);
+    res.json(await requestsService.getDocumentLink(req.user.id, id));
 }
 
 export async function cancel(req, res) {

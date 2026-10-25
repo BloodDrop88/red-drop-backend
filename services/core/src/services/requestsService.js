@@ -1,17 +1,32 @@
+import { withTransaction } from '../config/db.js';
 import { AppError, fieldError } from '../utils/errors.js';
 import { DEADLINE_HOURS, fromStatesFor, OPEN_STATUSES } from '../utils/requestRules.js';
 import * as requestsRepository from '../repositories/requestsRepository.js';
 import * as organizationsRepository from '../repositories/organizationsRepository.js';
+import * as responsesRepository from '../repositories/responsesRepository.js';
+import * as documentsRepository from '../repositories/documentsRepository.js';
+import * as documentStorage from '../storage/documentStorage.js';
+import { detectDocumentType } from '../utils/fileTypes.js';
 import { loadViewer, viewerLocation } from './viewerService.js';
 import { alertMatchingDonors } from './matchingService.js';
 import { notifyUser } from './notificationsService.js';
+import { tellDonorsRequestClosed, voidForClosedRequest } from './responsesService.js';
 
 function isMine(row, viewer) {
     return row.owner_user_id === viewer.id || (row.owner_org_id !== null && row.owner_org_id === viewer.orgId);
 }
 
+// The viewer's own latest response to each request, so screens know whether to show Respond or Withdraw.
+async function myResponsesByRequest(viewer) {
+    const byRequest = new Map();
+    for (const row of await responsesRepository.listForDonor(viewer.id)) {
+        if (!byRequest.has(row.request_id)) byRequest.set(row.request_id, { id: row.id, status: row.status });
+    }
+    return byRequest;
+}
+
 // The Request shape in api.md. Owners and admins also see why a request was rejected.
-function toRequest(row, viewer) {
+function toRequest(row, viewer, myResponses = new Map()) {
     const mine = isMine(row, viewer);
     return {
         id: row.id,
@@ -19,8 +34,8 @@ function toRequest(row, viewer) {
         bloodType: row.blood_type,
         urgency: row.urgency,
         unitsNeeded: row.units_needed,
-        unitsConfirmed: 0, // counted from confirmed responses once responses exist
-        respondingCount: 0,
+        unitsConfirmed: row.units_confirmed,
+        respondingCount: row.responding_count,
         // How many donors were sent a Telegram alert for this request.
         alertedCount: row.alerted_count,
         hospital: {
@@ -45,7 +60,18 @@ function toRequest(row, viewer) {
             ? { kind: 'organization', name: row.owner_org_name }
             : { kind: 'user', name: row.owner_user_name.split(' ')[0] },
         isMine: mine,
-        document: null, // document upload arrives with Cloudinary
+        myResponse: myResponses.get(row.id) ?? null,
+        // Uploaded documents are visible only to the owner and admins (domain-rules.md, privacy).
+        // `verified` means an admin approved the request after checking it.
+        document:
+            row.document_name && (mine || viewer.isAdmin)
+                ? {
+                      name: row.document_name,
+                      mime: row.document_mime,
+                      sizeBytes: row.document_size,
+                      verified: row.verified_by !== null,
+                  }
+                : null,
     };
 }
 
@@ -73,13 +99,20 @@ async function explainNoChange(id) {
 
 export async function listOpenFeed(userId, coords) {
     const viewer = await loadViewer(userId);
-    const rows = await requestsRepository.findOpenFeed(viewerLocation(viewer, coords));
-    return rows.map((row) => toRequest(row, viewer));
+    const [rows, myResponses] = await Promise.all([
+        requestsRepository.findOpenFeed(viewerLocation(viewer, coords)),
+        myResponsesByRequest(viewer),
+    ]);
+    return rows.map((row) => toRequest(row, viewer, myResponses));
 }
 
 export async function getRequest(userId, id, coords) {
     const viewer = await loadViewer(userId);
-    return toRequest(await loadVisible(id, viewer, viewerLocation(viewer, coords)), viewer);
+    const [row, myResponses] = await Promise.all([
+        loadVisible(id, viewer, viewerLocation(viewer, coords)),
+        myResponsesByRequest(viewer),
+    ]);
+    return toRequest(row, viewer, myResponses);
 }
 
 export async function listMyRequests(userId) {
@@ -88,7 +121,20 @@ export async function listMyRequests(userId) {
     return rows.map((row) => toRequest(row, viewer));
 }
 
-export async function createRequest(userId, input) {
+// Checks an uploaded file and stores it. Returns what the documents table needs, or throws a field error.
+async function storeDocument(document) {
+    const type = detectDocumentType(document.buffer);
+    if (!type) throw fieldError('document', 'Attach a photo (JPG or PNG) or a PDF.');
+    try {
+        const { storageKey } = await documentStorage.uploadDocument(document.buffer);
+        return { storageKey, ...type, originalName: document.originalName.slice(0, 200), sizeBytes: document.buffer.length };
+    } catch (err) {
+        console.error('Document upload failed:', err.message);
+        throw new AppError(502, 'DOCUMENT_UPLOAD_FAILED', 'The document could not be saved. Try again in a moment.');
+    }
+}
+
+export async function createRequest(userId, input, document = null) {
     const viewer = await loadViewer(userId);
     if (viewer.isAdmin) {
         throw new AppError(403, 'FORBIDDEN', 'Platform admins review requests and cannot send them.');
@@ -102,19 +148,39 @@ export async function createRequest(userId, input) {
     if (!(await organizationsRepository.findVerifiedOrganization(hospitalOrgId))) {
         throw fieldError('hospitalId', 'Choose a hospital from the list.');
     }
+    // Everyone but active staff needs a hospital document for the admin to check (domain-rules.md).
+    // Until document storage is configured, requests go to review without one.
+    if (!isStaff && documentStorage.isConfigured() && !document) {
+        throw fieldError('document', 'Attach a hospital document (a photo or PDF of the request slip or doctor\'s note).');
+    }
+    const stored = document && documentStorage.isConfigured() ? await storeDocument(document) : null;
 
     const status = isStaff ? 'verified' : 'pending';
-    const id = await requestsRepository.insertRequest({
-        ownerUserId: viewer.id,
-        ownerOrgId: viewer.orgId,
-        hospitalOrgId,
-        bloodType: input.bloodType,
-        urgency: input.urgency,
-        unitsNeeded: input.unitsNeeded,
-        notes: input.notes || null,
-        status,
-        deadlineHours: DEADLINE_HOURS[input.urgency],
-    });
+    let id;
+    try {
+        id = await withTransaction(async (client) => {
+            const newId = await requestsRepository.insertRequest(
+                {
+                    ownerUserId: viewer.id,
+                    ownerOrgId: viewer.orgId,
+                    hospitalOrgId,
+                    bloodType: input.bloodType,
+                    urgency: input.urgency,
+                    unitsNeeded: input.unitsNeeded,
+                    notes: input.notes || null,
+                    status,
+                    deadlineHours: DEADLINE_HOURS[input.urgency],
+                },
+                client,
+            );
+            if (stored) await documentsRepository.insert(client, { requestId: newId, uploadedBy: viewer.id, ...stored });
+            return newId;
+        });
+    } catch (err) {
+        // The request was not saved, so its document must not stay on Cloudinary.
+        if (stored) await documentStorage.deleteDocument(stored.storageKey);
+        throw err;
+    }
     // Staff requests are verified straight away, so their donors are alerted now. Others wait for an admin.
     if (status === 'verified') await alertMatchingDonors({ id, blood_type: input.bloodType });
     return toRequest(await requestsRepository.findById(id, viewerLocation(viewer)), viewer);
@@ -126,12 +192,17 @@ export async function cancelRequest(userId, id) {
     if (!isMine(row, viewer)) {
         throw new AppError(403, 'FORBIDDEN', 'Only the person or organization that sent this request can cancel it.');
     }
-    const changed = await requestsRepository.closeRequest(id, {
-        fromStatuses: fromStatesFor('cancelled'),
-        status: 'cancelled',
+    // Cancelling and voiding the awaiting responses happen in one transaction (domain-rules.md transitions).
+    const voided = await withTransaction(async (client) => {
+        const changed = await requestsRepository.closeRequest(
+            id,
+            { fromStatuses: fromStatesFor('cancelled'), status: 'cancelled' },
+            client,
+        );
+        return changed ? voidForClosedRequest(client, id) : null;
     });
-    if (!changed) await explainNoChange(id);
-    // TODO(phase F): void awaiting responses and tell those donors not to go.
+    if (voided === null) await explainNoChange(id);
+    await tellDonorsRequestClosed(voided, id, 'cancelled');
     return toRequest(await requestsRepository.findById(id, viewerLocation(viewer)), viewer);
 }
 
@@ -175,4 +246,14 @@ export async function rejectRequest(userId, id, reason) {
         reason,
     });
     return toRequest(row, viewer);
+}
+
+// A short-lived link to open the request's document. Only the owner (or their organization) and admins.
+export async function getDocumentLink(userId, id) {
+    const viewer = await loadViewer(userId);
+    const row = await loadVisible(id, viewer, viewerLocation(viewer));
+    const document = (isMine(row, viewer) || viewer.isAdmin) && (await documentsRepository.findForRequest(id));
+    if (!document) throw new AppError(404, 'DOCUMENT_NOT_FOUND', 'This request has no document you can open.');
+    const { url, expiresAt } = documentStorage.signedLink({ storageKey: document.storage_key, format: document.format });
+    return { url, expiresAt, name: document.original_name, mime: document.mime };
 }

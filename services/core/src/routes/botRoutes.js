@@ -11,3 +11,4 @@ botRoutes.post('/unlink', botController.unlink);
 botRoutes.post('/status', botController.status);
 botRoutes.post('/outbox/claim', botController.claimOutbox);
 botRoutes.post('/outbox/:id/result', botController.reportResult);
+botRoutes.post('/actions', botController.action);

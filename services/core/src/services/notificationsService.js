@@ -4,13 +4,23 @@ import * as notificationsRepository from '../repositories/notificationsRepositor
 // After this many tries a message is given up on, so one bad message cannot block the queue.
 const MAX_ATTEMPTS = 3;
 
-// Queues a message for a user if they have Telegram linked. Never throws: a message is never worth failing the action for.
-export async function notifyUser(userId, template, params) {
+// Queues a message for a user if they have Telegram linked, optionally held back for `delayMinutes`.
+// Never throws: a message is never worth failing the action for.
+export async function notifyUser(userId, template, params, delayMinutes = 0) {
     try {
-        return await notificationsRepository.queueForUser(userId, template, params);
+        return await notificationsRepository.queueForUser(userId, template, params, delayMinutes);
     } catch (err) {
         console.error(`Could not queue ${template} for user ${userId}:`, err.message);
         return null;
+    }
+}
+
+export async function cancelWaiting(template, match) {
+    try {
+        return await notificationsRepository.cancelWaiting(template, match);
+    } catch (err) {
+        console.error(`Could not cancel waiting ${template}:`, err.message);
+        return 0;
     }
 }
 

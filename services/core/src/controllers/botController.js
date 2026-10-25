@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import * as telegramService from '../services/telegramService.js';
 import * as notificationsService from '../services/notificationsService.js';
+import * as botActionsService from '../services/botActionsService.js';
 
 // Telegram chat ids are integers that can exceed 2^31, so they travel as strings or numbers.
 const chatId = z.union([z.string().regex(/^-?\d+$/), z.number().int()]).transform(String);
@@ -52,4 +53,18 @@ export async function claimOutbox(req, res) {
 export async function reportResult(req, res) {
     const { id } = notificationParams.parse(req.params);
     res.json(await notificationsService.recordResult(id, resultSchema.parse(req.body)));
+}
+
+const actionSchema = z.object({
+    action: z.enum(['recv_yes', 'recv_no', 'walkin_donated', 'walkin_ineligible', 'walkin_noshow']),
+    entityId: z.uuid(),
+    chatId,
+    messageId: z.number().int().optional(),
+    telegramUserId: z.union([z.string(), z.number()]).optional(),
+});
+
+// A button tap forwarded by the bot. 200 { result, text }, 409 when already handled (details.handledBy), 403 when not allowed.
+export async function action(req, res) {
+    const input = actionSchema.parse(req.body);
+    res.json(await botActionsService.handleAction(input));
 }

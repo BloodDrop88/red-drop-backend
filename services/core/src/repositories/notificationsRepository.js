@@ -3,15 +3,28 @@ import { query } from '../config/db.js';
 // A claim that the bot never reported on (it crashed mid-send) is retried after this long.
 const STALE_CLAIM_MINUTES = 2;
 
-export async function queueForUser(userId, template, params) {
-    // Only users with an active Telegram link can be messaged; returns null when there is no one to send to.
+// Only users with an active Telegram link can be messaged; returns null when there is no one to send to.
+// `delayMinutes` holds the message back, for example a reminder that is only due later.
+export async function queueForUser(userId, template, params, delayMinutes = 0) {
     const { rows } = await query(
-        `INSERT INTO core.notifications (user_id, chat_id, template, params)
-         SELECT user_id, chat_id, $2, $3 FROM core.telegram_links WHERE user_id = $1 AND active
+        `INSERT INTO core.notifications (user_id, chat_id, template, params, send_after)
+         SELECT user_id, chat_id, $2, $3, now() + make_interval(mins => $4)
+         FROM core.telegram_links WHERE user_id = $1 AND active
          RETURNING id`,
-        [userId, template, params],
+        [userId, template, params, delayMinutes],
     );
     return rows[0]?.id ?? null;
+}
+
+// Withdraws waiting messages that are no longer true, for example a "Did you receive?" for a response
+// that was confirmed on the website first. `match` is compared against the message params.
+export async function cancelWaiting(template, match) {
+    const { rowCount } = await query(
+        `UPDATE core.notifications SET status = 'cancelled'
+         WHERE template = $1 AND status = 'queued' AND params @> $2`,
+        [template, match],
+    );
+    return rowCount;
 }
 
 // Hands the bot the oldest waiting messages. SKIP LOCKED lets two bot copies claim at once without double-sending.
@@ -21,9 +34,9 @@ export async function claim(limit) {
          SET status = 'sending', claimed_at = now(), attempts = attempts + 1
          WHERE id IN (
              SELECT id FROM core.notifications
-             WHERE status = 'queued'
+             WHERE (status = 'queued' AND send_after <= now())
                 OR (status = 'sending' AND claimed_at < now() - make_interval(mins => $2))
-             ORDER BY created_at
+             ORDER BY send_after
              LIMIT $1
              FOR UPDATE SKIP LOCKED
          )

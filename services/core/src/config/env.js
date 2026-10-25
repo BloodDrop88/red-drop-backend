@@ -21,7 +21,21 @@ const schema = z.object({
     BOT_SHARED_SECRET: z.string().min(1),
     // Used to build the t.me/<username>?start=<token> link for connecting Telegram.
     TELEGRAM_BOT_USERNAME: z.string().min(1).default('RedDropKH_bot'),
-    UPLOAD_DIR: z.string().default('./uploads'),
+    // When the requester is asked "Did you receive the blood?" after a donor responds, and again after Not yet
+    // (domain-rules.md defaults: 2 hours, then 4 hours). Set them to 1 for a live demo.
+    CONFIRM_PROMPT_DELAY_MINUTES: z.coerce.number().int().min(0).default(120),
+    REPROMPT_DELAY_MINUTES: z.coerce.number().int().min(0).default(240),
+    // Hospital documents are stored on Cloudinary as private files: cloudinary://<api_key>:<api_secret>@<cloud_name>
+    // (Cloudinary dashboard, API Keys). Without it, documents are not required and cannot be uploaded.
+    CLOUDINARY_URL: z.preprocess(
+        (value) => (value === '' ? undefined : value),
+        z
+            .string()
+            .regex(/^cloudinary:\/\/[^:]+:[^@]+@[\w-]+$/, 'Expected cloudinary://<api_key>:<api_secret>@<cloud_name>')
+            .optional(),
+    ),
+    // How long a document view link works.
+    DOCUMENT_LINK_MINUTES: z.coerce.number().int().min(1).max(60).default(10),
 });
 
 const parsed = schema.safeParse(process.env);

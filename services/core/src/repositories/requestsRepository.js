@@ -9,8 +9,14 @@ const SELECT_REQUEST = `
            owner_org.name AS owner_org_name,
            owner.name AS owner_user_name,
            (SELECT count(*)::int FROM core.alert_log a WHERE a.request_id = r.id) AS alerted_count,
+           (SELECT count(*)::int FROM core.blood_responses s
+            WHERE s.request_id = r.id AND s.status = 'confirmed') AS units_confirmed,
+           (SELECT count(*)::int FROM core.blood_responses s
+            WHERE s.request_id = r.id AND s.status IN ('awaiting', 'confirmed')) AS responding_count,
+           doc.original_name AS document_name, doc.mime AS document_mime, doc.size_bytes AS document_size,
            core.distance_km($1, $2, h.lat, h.lng) AS distance_km
     FROM core.blood_requests r
+    LEFT JOIN core.request_documents doc ON doc.request_id = r.id
     JOIN core.organizations h ON h.id = r.hospital_org_id
     LEFT JOIN core.organizations owner_org ON owner_org.id = r.owner_org_id
     JOIN identity.users owner ON owner.id = r.owner_user_id`;
@@ -57,8 +63,9 @@ export async function findForAdmin(statuses, { lat, lng }) {
     return rows;
 }
 
-export async function insertRequest(values) {
-    const { rows } = await query(
+// Pass `client` to run it inside a transaction (a request and its document are saved together).
+export async function insertRequest(values, client = null) {
+    const { rows } = await (client ?? { query }).query(
         `INSERT INTO core.blood_requests
              (owner_user_id, owner_org_id, hospital_org_id, blood_type, urgency, units_needed, notes,
               status, verified_at, expires_at)
@@ -96,8 +103,9 @@ export async function verifyRequest(id, { fromStatuses, verifiedBy, deadlineHour
     return rows[0]?.id ?? null;
 }
 
-export async function closeRequest(id, { fromStatuses, status, rejectReason = null }) {
-    const { rows } = await query(
+// Pass `client` to run it inside a transaction (cancelling also voids responses in the same transaction).
+export async function closeRequest(id, { fromStatuses, status, rejectReason = null }, client = null) {
+    const { rows } = await (client ?? { query }).query(
         `UPDATE core.blood_requests
          SET status = $3, reached_stage = status, reject_reason = $4, closed_at = now(), updated_at = now()
          WHERE id = $1 AND status = ANY($2)
@@ -110,4 +118,22 @@ export async function closeRequest(id, { fromStatuses, status, rejectReason = nu
 export async function findStatus(id) {
     const { rows } = await query('SELECT status FROM core.blood_requests WHERE id = $1', [id]);
     return rows[0]?.status ?? null;
+}
+
+// Inside a transaction: lock the request so two responses or confirmations cannot race each other.
+export async function lockForUpdate(client, id) {
+    const { rows } = await client.query('SELECT * FROM core.blood_requests WHERE id = $1 FOR UPDATE', [id]);
+    return rows[0] ?? null;
+}
+
+// Inside a transaction: moves an open request between verified and responding, or to fulfilled.
+export async function setOpenStatus(client, id, status) {
+    await client.query(
+        `UPDATE core.blood_requests
+         SET status = $2, updated_at = now(),
+             reached_stage = CASE WHEN $2 = 'fulfilled' THEN status ELSE reached_stage END,
+             closed_at = CASE WHEN $2 = 'fulfilled' THEN now() ELSE closed_at END
+         WHERE id = $1`,
+        [id, status],
+    );
 }

@@ -1,3 +1,4 @@
+import multer from 'multer';
 import { z, ZodError } from 'zod';
 import { AppError } from '../utils/errors.js';
 
@@ -25,6 +26,14 @@ export function errorHandler(err, req, res, next) {
                 message: 'Some fields are invalid.',
                 fields: z.flattenError(err).fieldErrors,
             },
+        });
+    }
+
+    // A file that is too big, or a form with extra files, from the upload middleware.
+    if (err instanceof multer.MulterError) {
+        const message = err.code === 'LIMIT_FILE_SIZE' ? 'The file must be 5 MB or smaller.' : 'Attach one file only.';
+        return res.status(400).json({
+            error: { code: 'INVALID_INPUT', message: 'Some fields are invalid.', fields: { document: [message] } },
         });
     }
 

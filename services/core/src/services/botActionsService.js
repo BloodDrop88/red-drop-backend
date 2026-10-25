@@ -1,0 +1,21 @@
+import { AppError } from '../utils/errors.js';
+import * as telegramRepository from '../repositories/telegramRepository.js';
+import * as responsesService from './responsesService.js';
+
+// A button tap in Telegram. The bot only forwards it: who tapped is worked out from the chat,
+// and the same rules as the website apply (domain-rules.md permissions).
+export async function handleAction({ action, entityId, chatId }) {
+    const link = await telegramRepository.findActiveLinkByChat(chatId);
+    if (!link) throw new AppError(403, 'NOT_LINKED', 'This Telegram chat is not connected to a Red Drop account.');
+
+    if (action === 'recv_yes') {
+        await responsesService.confirm(link.user_id, entityId);
+        return { result: 'confirmed', text: 'Thank you. The donation is confirmed.' };
+    }
+    if (action === 'recv_no') {
+        const { askAgainInMinutes } = await responsesService.notYet(link.user_id, entityId);
+        const when = askAgainInMinutes >= 60 ? `${Math.round(askAgainInMinutes / 60)} hours` : `${askAgainInMinutes} minutes`;
+        return { result: 'not_yet', text: `OK. We will ask again in ${when}.` };
+    }
+    throw new AppError(400, 'UNKNOWN_ACTION', 'This button is not supported yet.');
+}
