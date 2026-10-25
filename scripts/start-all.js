@@ -95,12 +95,23 @@ function startBot() {
     });
 }
 
+// The bot's first outbox call goes through the gateway to core, so wait until both answer /health.
+async function waitUntilReady(timeoutMs = 60_000) {
+    const urls = [`http://127.0.0.1:${GATEWAY_PORT}/health`, `http://127.0.0.1:${CORE_PORT}/health`];
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline && !stopping) {
+        const ok = await Promise.all(urls.map((url) => fetch(url).then((r) => r.ok, () => false)));
+        if (ok.every(Boolean)) return;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+}
+
 if (!existsSync(path.join(BOT_DIR, 'src/index.js'))) {
     console.log('[bot] not started: no .bot/ folder (run `node scripts/fetch-bot.js` to include it)');
 } else if (!process.env.TELEGRAM_BOT_TOKEN) {
     console.log('[bot] not started: TELEGRAM_BOT_TOKEN is not set');
 } else {
-    startBot();
+    waitUntilReady().then(() => !stopping && startBot());
 }
 
 process.on('SIGTERM', () => stopAll(0));
