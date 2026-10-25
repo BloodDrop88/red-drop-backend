@@ -5,6 +5,18 @@ export async function findLink(userId) {
     return rows[0] ?? null;
 }
 
+// The account an active chat belongs to, with the user's name, or null.
+export async function findActiveLinkByChat(chatId) {
+    const { rows } = await query(
+        `SELECT l.*, u.name AS user_name
+         FROM core.telegram_links l
+         JOIN identity.users u ON u.id = l.user_id
+         WHERE l.chat_id = $1 AND l.active`,
+        [chatId],
+    );
+    return rows[0] ?? null;
+}
+
 export async function insertLinkToken(token, userId, minutes) {
     const { rows } = await query(
         `INSERT INTO core.telegram_link_tokens (token, user_id, expires_at)

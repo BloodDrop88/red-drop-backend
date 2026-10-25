@@ -38,6 +38,12 @@ export async function linkChat({ token, chatId, username }) {
     return { linked: true, firstName: user.name.split(' ')[0] };
 }
 
+// Called by the bot for a plain /start, so it can greet a connected user instead of explaining how to connect.
+export async function chatStatus(chatId) {
+    const link = await telegramRepository.findActiveLinkByChat(chatId);
+    return link ? { linked: true, firstName: link.user_name.split(' ')[0] } : { linked: false, firstName: null };
+}
+
 // Called by the bot for /unlink.
 export async function unlinkChat(chatId) {
     return { unlinked: await telegramRepository.deleteLinkForChat(chatId) };

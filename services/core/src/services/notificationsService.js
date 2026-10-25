@@ -1,0 +1,48 @@
+import { AppError } from '../utils/errors.js';
+import * as notificationsRepository from '../repositories/notificationsRepository.js';
+
+// After this many tries a message is given up on, so one bad message cannot block the queue.
+const MAX_ATTEMPTS = 3;
+
+// Queues a message for a user if they have Telegram linked. Never throws: a message is never worth failing the action for.
+export async function notifyUser(userId, template, params) {
+    try {
+        return await notificationsRepository.queueForUser(userId, template, params);
+    } catch (err) {
+        console.error(`Could not queue ${template} for user ${userId}:`, err.message);
+        return null;
+    }
+}
+
+export async function claimForBot(limit) {
+    const rows = await notificationsRepository.claim(limit);
+    return rows.map((row) => ({
+        id: row.id,
+        chatId: row.chat_id,
+        template: row.template,
+        params: row.params,
+        attempt: row.attempts,
+    }));
+}
+
+// The bot reports what happened to one claimed message.
+export async function recordResult(id, result) {
+    if (result.ok) {
+        if (!(await notificationsRepository.markSent(id, result.messageId))) throw notClaimed();
+        return { status: 'sent' };
+    }
+    const failed = await notificationsRepository.markFailed(id, {
+        error: result.error,
+        // A blocked chat will not start working on a retry.
+        retry: Boolean(result.retry) && !result.blocked,
+        maxAttempts: MAX_ATTEMPTS,
+    });
+    if (!failed) throw notClaimed();
+    // Telegram 403: the user blocked the bot, so stop messaging that chat until they link again.
+    if (result.blocked) await notificationsRepository.deactivateChat(failed.chat_id);
+    return { status: failed.status };
+}
+
+function notClaimed() {
+    return new AppError(409, 'NOTIFICATION_NOT_CLAIMED', 'This message is not waiting for a result.');
+}

@@ -3,6 +3,8 @@ import { DEADLINE_HOURS, fromStatesFor, OPEN_STATUSES } from '../utils/requestRu
 import * as requestsRepository from '../repositories/requestsRepository.js';
 import * as organizationsRepository from '../repositories/organizationsRepository.js';
 import { loadViewer, viewerLocation } from './viewerService.js';
+import { alertMatchingDonors } from './matchingService.js';
+import { notifyUser } from './notificationsService.js';
 
 function isMine(row, viewer) {
     return row.owner_user_id === viewer.id || (row.owner_org_id !== null && row.owner_org_id === viewer.orgId);
@@ -19,6 +21,8 @@ function toRequest(row, viewer) {
         unitsNeeded: row.units_needed,
         unitsConfirmed: 0, // counted from confirmed responses once responses exist
         respondingCount: 0,
+        // How many donors were sent a Telegram alert for this request.
+        alertedCount: row.alerted_count,
         hospital: {
             id: row.hospital_org_id,
             name: row.hospital_name,
@@ -111,7 +115,8 @@ export async function createRequest(userId, input) {
         status,
         deadlineHours: DEADLINE_HOURS[input.urgency],
     });
-    // TODO(phase E): when status is verified, alert matching donors on Telegram.
+    // Staff requests are verified straight away, so their donors are alerted now. Others wait for an admin.
+    if (status === 'verified') await alertMatchingDonors({ id, blood_type: input.bloodType });
     return toRequest(await requestsRepository.findById(id, viewerLocation(viewer)), viewer);
 }
 
@@ -149,7 +154,7 @@ export async function approveRequest(userId, id) {
         deadlineHours: DEADLINE_HOURS[row.urgency],
     });
     if (!changed) await explainNoChange(id);
-    // TODO(phase E): alert matching donors on Telegram.
+    await alertMatchingDonors(row);
     return toRequest(await requestsRepository.findById(id, viewerLocation(viewer)), viewer);
 }
 
@@ -162,6 +167,12 @@ export async function rejectRequest(userId, id, reason) {
         rejectReason: reason,
     });
     if (!changed) await explainNoChange(id);
-    // TODO(phase C/E): tell the requester why on Telegram.
-    return toRequest(await requestsRepository.findById(id, viewerLocation(viewer)), viewer);
+    const row = await requestsRepository.findById(id, viewerLocation(viewer));
+    await notifyUser(row.owner_user_id, 'request_rejected', {
+        requestId: row.id,
+        bloodType: row.blood_type,
+        hospital: row.hospital_name,
+        reason,
+    });
+    return toRequest(row, viewer);
 }

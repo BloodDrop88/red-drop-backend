@@ -8,6 +8,7 @@ const SELECT_REQUEST = `
            h.lat AS hospital_lat, h.lng AS hospital_lng,
            owner_org.name AS owner_org_name,
            owner.name AS owner_user_name,
+           (SELECT count(*)::int FROM core.alert_log a WHERE a.request_id = r.id) AS alerted_count,
            core.distance_km($1, $2, h.lat, h.lng) AS distance_km
     FROM core.blood_requests r
     JOIN core.organizations h ON h.id = r.hospital_org_id
