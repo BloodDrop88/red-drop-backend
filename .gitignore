@@ -6,3 +6,6 @@ coverage/
 *.log
 .DS_Store
 uploads/
+
+# The bot, downloaded from the red-drop-bot repo at build time (scripts/fetch-bot.js).
+.bot/

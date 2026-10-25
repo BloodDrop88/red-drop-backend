@@ -37,10 +37,10 @@ npm run dev          # starts gateway, auth and core together with nodemon
 Each service needs its own `.env` (copy `.env.example` in its folder). `JWT_SECRET` must be identical in auth and core.
 Call everything through the gateway: `http://localhost:4000/api/v1/...`. Health checks: `/health` on each port.
 
-`npm start` runs all three the way production does (`scripts/start-all.js`): plain `node`, no file watching, gateway on `PORT`, auth on 4001 and core on 4002.
+`npm start` runs them the way production does (`scripts/start-all.js`): plain `node`, no file watching, gateway on `PORT`, auth on 4001 and core on 4002, plus the bot on 4100 when `.bot/` exists (`node scripts/fetch-bot.js` downloads it) and `TELEGRAM_BOT_TOKEN` is set.
 
 ## Deploy (Render)
-All three services run on **one** Render web service, as three processes started by `scripts/start-all.js`. On Render's free plan a sleeping service is not woken by a request from another Render service, so separate free services return 502 after 15 idle minutes. On one instance the gateway reaches auth and core over localhost, and one outside request wakes everything.
+Gateway, auth, core and the bot run on **one** Render web service, as four processes started by `scripts/start-all.js`. The build downloads the bot from the public red-drop-bot repo (`scripts/fetch-bot.js`). On Render's free plan a sleeping service is not woken by a request from another Render service, so separate free services return 502 after 15 idle minutes. On one instance the gateway reaches auth and core over localhost, and one outside request wakes everything.
 
 | Setting | Value |
 |---|---|
@@ -49,8 +49,8 @@ All three services run on **one** Render web service, as three processes started
 | Build command | `npm install && npm run build` |
 | Start command | `npm start` |
 | Health check path | `/health` |
-| Environment | `NODE_ENV`, `DATABASE_URL`, `JWT_SECRET`, `FRONTEND_URL` (comma-separated website origins), `BOT_SHARED_SECRET` |
+| Environment | `NODE_ENV`, `DATABASE_URL`, `JWT_SECRET`, `FRONTEND_URL` (comma-separated website origins), `BOT_SHARED_SECRET`, `TELEGRAM_BOT_TOKEN`, `WEB_APP_URL` |
 
-`PORT` is set by Render and goes to the gateway. `AUTH_SERVICE_URL` and `CORE_SERVICE_URL` are set by `start-all.js`.
-The bot runs separately on Northflank (see the red-drop-bot repo). Its outbox polling, every few seconds from outside Render, keeps this instance awake. The website is on Cloudflare Pages.
+`PORT` is set by Render and goes to the gateway. `AUTH_SERVICE_URL`, `CORE_SERVICE_URL` and the bot's `BACKEND_URL` are set by `start-all.js`. A bot crash restarts only the bot. Render does not watch the bot repo: after pushing bot changes, redeploy this service.
+A free UptimeRobot monitor on `/health` every 5 minutes keeps the instance awake. The website is on Cloudflare Pages.
 With a paid plan (no sleeping), each folder can instead be its own Render service with its root directory set to `services/<service>`.
