@@ -103,3 +103,34 @@ export async function logDonation(client, { orgId, donorUserId, sourceId, outcom
         [orgId, donorUserId, sourceId, outcome, handledBy],
     );
 }
+
+// The requester answered "Not yet" for this donor (on Telegram).
+export async function recordNotYet(id) {
+    const { rows } = await query(
+        `UPDATE core.blood_responses SET not_yet_count = not_yet_count + 1, last_not_yet_at = now()
+         WHERE id = $1 AND status = 'awaiting'
+         RETURNING id`,
+        [id],
+    );
+    return rows[0]?.id ?? null;
+}
+
+// Awaiting responses the requester said Not yet to, older than `minutes`: the donor did not come.
+export async function findNoShowCandidates(minutes) {
+    const { rows } = await query(
+        `SELECT id FROM core.blood_responses
+         WHERE status = 'awaiting' AND not_yet_count > 0 AND responded_at <= now() - make_interval(mins => $1)
+         ORDER BY responded_at
+         LIMIT 100`,
+        [minutes],
+    );
+    return rows.map((row) => row.id);
+}
+
+export async function listAwaitingIds(requestId) {
+    const { rows } = await query(
+        "SELECT id FROM core.blood_responses WHERE request_id = $1 AND status = 'awaiting' ORDER BY responded_at",
+        [requestId],
+    );
+    return rows.map((row) => row.id);
+}

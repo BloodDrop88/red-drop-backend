@@ -52,13 +52,14 @@ export async function findOwnedBy({ userId, orgId }, { lat, lng }) {
     return rows;
 }
 
-export async function findForAdmin(statuses, { lat, lng }) {
+// `stale` true keeps only requests flagged for an admin (the "Need confirmation" list).
+export async function findForAdmin(statuses, { stale = false } = {}, { lat, lng }) {
     const { rows } = await query(
         `${SELECT_REQUEST}
-         WHERE $3::text[] IS NULL OR r.status = ANY($3)
+         WHERE ($3::text[] IS NULL OR r.status = ANY($3)) AND (NOT $4 OR r.stale)
          ORDER BY r.created_at DESC
          LIMIT 200`,
-        [lat, lng, statuses],
+        [lat, lng, statuses, stale],
     );
     return rows;
 }
@@ -107,7 +108,8 @@ export async function verifyRequest(id, { fromStatuses, verifiedBy, deadlineHour
 export async function closeRequest(id, { fromStatuses, status, rejectReason = null }, client = null) {
     const { rows } = await (client ?? { query }).query(
         `UPDATE core.blood_requests
-         SET status = $3, reached_stage = status, reject_reason = $4, closed_at = now(), updated_at = now()
+         SET status = $3, reached_stage = status, reject_reason = $4, closed_at = now(), updated_at = now(),
+             stale = false
          WHERE id = $1 AND status = ANY($2)
          RETURNING id`,
         [id, fromStatuses, status, rejectReason],
@@ -132,8 +134,47 @@ export async function setOpenStatus(client, id, status) {
         `UPDATE core.blood_requests
          SET status = $2, updated_at = now(),
              reached_stage = CASE WHEN $2 = 'fulfilled' THEN status ELSE reached_stage END,
-             closed_at = CASE WHEN $2 = 'fulfilled' THEN now() ELSE closed_at END
+             closed_at = CASE WHEN $2 = 'fulfilled' THEN now() ELSE closed_at END,
+             -- A closed request is never waiting for an admin any more.
+             stale = CASE WHEN $2 = 'fulfilled' THEN false ELSE stale END
          WHERE id = $1`,
         [id, status],
     );
+}
+
+// Open requests whose deadline has passed.
+export async function findDueToExpire() {
+    const { rows } = await query(
+        `SELECT id FROM core.blood_requests
+         WHERE status IN ('verified', 'responding') AND expires_at <= now()
+         ORDER BY expires_at
+         LIMIT 100`,
+    );
+    return rows.map((row) => row.id);
+}
+
+// Open requests with a donor on the way whose requester never answered "Did you receive?", `minutes` after the
+// first question was sent (`promptDelayMinutes` after the donor responded).
+export async function findStaleCandidates(minutes, promptDelayMinutes) {
+    const { rows } = await query(
+        `SELECT DISTINCT r.id
+         FROM core.blood_requests r
+         JOIN core.blood_responses s ON s.request_id = r.id
+         WHERE r.status IN ('verified', 'responding') AND NOT r.stale
+           AND s.status = 'awaiting' AND s.not_yet_count = 0
+           AND s.responded_at <= now() - make_interval(mins => $1::int + $2::int)
+         LIMIT 100`,
+        [minutes, promptDelayMinutes],
+    );
+    return rows.map((row) => row.id);
+}
+
+export async function setStale(id, stale) {
+    const { rows } = await query(
+        `UPDATE core.blood_requests SET stale = $2, updated_at = now()
+         WHERE id = $1 AND stale <> $2 AND status IN ('verified', 'responding')
+         RETURNING id`,
+        [id, stale],
+    );
+    return rows[0]?.id ?? null;
 }

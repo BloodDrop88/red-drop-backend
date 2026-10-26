@@ -38,6 +38,8 @@ const STATUS_FILTERS = {
 };
 const adminListQuery = z.object({
     status: z.enum(Object.keys(STATUS_FILTERS), { error: 'Unknown status filter.' }).optional(),
+    // stale=true: only requests waiting for an admin (the "Need confirmation" list).
+    stale: z.enum(['true', 'false']).optional(),
 });
 
 const rejectSchema = z.object({
@@ -77,8 +79,10 @@ export async function listMine(req, res) {
 }
 
 export async function adminList(req, res) {
-    const { status } = adminListQuery.parse(req.query);
-    res.json(await requestsService.listForAdmin(req.user.id, status ? STATUS_FILTERS[status] : null));
+    const { status, stale } = adminListQuery.parse(req.query);
+    res.json(
+        await requestsService.listForAdmin(req.user.id, status ? STATUS_FILTERS[status] : null, { stale: stale === 'true' }),
+    );
 }
 
 export async function adminApprove(req, res) {
@@ -90,4 +94,14 @@ export async function adminReject(req, res) {
     const { id } = idParams.parse(req.params);
     const { reason } = rejectSchema.parse(req.body);
     res.json(await requestsService.rejectRequest(req.user.id, id, reason));
+}
+
+export async function adminConfirmWaiting(req, res) {
+    const { id } = idParams.parse(req.params);
+    res.json(await requestsService.adminConfirmWaiting(req.user.id, id));
+}
+
+export async function adminClose(req, res) {
+    const { id } = idParams.parse(req.params);
+    res.json(await requestsService.adminClose(req.user.id, id));
 }

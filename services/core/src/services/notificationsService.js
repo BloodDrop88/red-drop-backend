@@ -15,6 +15,15 @@ export async function notifyUser(userId, template, params, delayMinutes = 0) {
     }
 }
 
+export async function notifyAdmins(template, params) {
+    try {
+        return await notificationsRepository.queueForAdmins(template, params);
+    } catch (err) {
+        console.error(`Could not queue ${template} for admins:`, err.message);
+        return 0;
+    }
+}
+
 export async function cancelWaiting(template, match) {
     try {
         return await notificationsRepository.cancelWaiting(template, match);

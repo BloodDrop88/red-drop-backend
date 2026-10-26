@@ -9,6 +9,7 @@ import * as requestsRepository from '../repositories/requestsRepository.js';
 import { loadViewer } from './viewerService.js';
 import { alertMatchingDonors } from './matchingService.js';
 import { cancelWaiting, notifyUser } from './notificationsService.js';
+import { meChanged, requestChanged } from '../socket/events.js';
 
 const NO_LOCATION = { lat: null, lng: null };
 
@@ -151,6 +152,7 @@ export async function respond(userId, requestId) {
             env.CONFIRM_PROMPT_DELAY_MINUTES,
         ),
     ]);
+    await requestChanged(requestId);
     return toResponse(full);
 }
 
@@ -176,6 +178,7 @@ export async function withdraw(userId, responseId) {
     // Units may be short again, so donors who became eligible or available since the first alert are alerted.
     const request = await requestsRepository.findById(response.request_id, NO_LOCATION);
     if (OPEN_STATUSES.includes(request.status)) await alertMatchingDonors(request);
+    await requestChanged(request.id);
     return toResponse(await responsesRepository.findById(responseId));
 }
 
@@ -218,6 +221,9 @@ export async function confirm(userId, responseId) {
         hospital: request.hospital_name,
     });
     await tellVoided(voided, request, 'fulfilled');
+    await requestChanged(request.id);
+    // The donor's donations, last donation and availability changed.
+    meChanged(response.donor_user_id);
     return toResponse(await responsesRepository.findById(responseId));
 }
 
@@ -233,6 +239,7 @@ export async function notYet(userId, responseId) {
             handledBy: response.confirmed_by_name ?? null,
         });
     }
+    await responsesRepository.recordNotYet(responseId);
     const request = await requestsRepository.findById(response.request_id, NO_LOCATION);
     await notifyUser(
         viewer.id,
@@ -276,6 +283,33 @@ export async function listMine(userId) {
             },
         },
     }));
+}
+
+// Scheduled job: the requester said Not yet and the no-show time has passed, so the donor did not come.
+// Nothing is counted; the request may need donors again. Returns false if the response had already moved on.
+export async function markNoShow(responseId) {
+    const response = await responsesRepository.findById(responseId);
+    if (!response) return false;
+    const changed = await withTransaction(async (client) => {
+        const request = await requestsRepository.lockForUpdate(client, response.request_id);
+        const row = await responsesRepository.closeAwaiting(client, responseId, 'noshow');
+        if (!row) return false;
+        await responsesRepository.logDonation(client, {
+            orgId: request.hospital_org_id,
+            donorUserId: response.donor_user_id,
+            sourceId: response.id,
+            outcome: 'noshow',
+            handledBy: null,
+        });
+        await syncRequestStatus(client, request);
+        return true;
+    });
+    if (!changed) return false;
+    cancelPrompts(responseId);
+    const request = await requestsRepository.findById(response.request_id, NO_LOCATION);
+    if (OPEN_STATUSES.includes(request.status)) await alertMatchingDonors(request);
+    await requestChanged(request.id);
+    return true;
 }
 
 // Cancelling a request voids its awaiting responses in the same transaction, then tells those donors not to go.

@@ -25,6 +25,16 @@ const schema = z.object({
     // (domain-rules.md defaults: 2 hours, then 4 hours). Set them to 1 for a live demo.
     CONFIRM_PROMPT_DELAY_MINUTES: z.coerce.number().int().min(0).default(120),
     REPROMPT_DELAY_MINUTES: z.coerce.number().int().min(0).default(240),
+    // Scheduled jobs (domain-rules.md defaults, 24 hours each). A response becomes a no-show this long after the
+    // donor responded, once the requester has said Not yet; a request goes stale this long after the first
+    // "Did you receive?" with no answer at all. Shorten them for a demo.
+    NOSHOW_MINUTES: z.coerce.number().int().min(1).default(1440),
+    STALE_MINUTES: z.coerce.number().int().min(1).default(1440),
+    // The jobs run every minute in the core service. Turn them off to run a second copy of core without them.
+    JOBS_ENABLED: z
+        .enum(['true', 'false'])
+        .default('true')
+        .transform((value) => value === 'true'),
     // Hospital documents are stored on Cloudinary as private files: cloudinary://<api_key>:<api_secret>@<cloud_name>
     // (Cloudinary dashboard, API Keys). Without it, documents are not required and cannot be uploaded.
     CLOUDINARY_URL: z.preprocess(

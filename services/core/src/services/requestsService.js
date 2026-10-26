@@ -9,8 +9,9 @@ import * as documentStorage from '../storage/documentStorage.js';
 import { detectDocumentType } from '../utils/fileTypes.js';
 import { loadViewer, viewerLocation } from './viewerService.js';
 import { alertMatchingDonors } from './matchingService.js';
-import { notifyUser } from './notificationsService.js';
-import { tellDonorsRequestClosed, voidForClosedRequest } from './responsesService.js';
+import { notifyAdmins, notifyUser } from './notificationsService.js';
+import { confirm as confirmResponse, tellDonorsRequestClosed, voidForClosedRequest } from './responsesService.js';
+import { requestChanged } from '../socket/events.js';
 
 function isMine(row, viewer) {
     return row.owner_user_id === viewer.id || (row.owner_org_id !== null && row.owner_org_id === viewer.orgId);
@@ -183,6 +184,7 @@ export async function createRequest(userId, input, document = null) {
     }
     // Staff requests are verified straight away, so their donors are alerted now. Others wait for an admin.
     if (status === 'verified') await alertMatchingDonors({ id, blood_type: input.bloodType });
+    await requestChanged(id, { isNew: true });
     return toRequest(await requestsRepository.findById(id, viewerLocation(viewer)), viewer);
 }
 
@@ -203,13 +205,14 @@ export async function cancelRequest(userId, id) {
     });
     if (voided === null) await explainNoChange(id);
     await tellDonorsRequestClosed(voided, id, 'cancelled');
+    await requestChanged(id);
     return toRequest(await requestsRepository.findById(id, viewerLocation(viewer)), viewer);
 }
 
-export async function listForAdmin(userId, statuses) {
+export async function listForAdmin(userId, statuses, { stale = false } = {}) {
     const viewer = await loadViewer(userId);
     assertAdmin(viewer);
-    const rows = await requestsRepository.findForAdmin(statuses, viewerLocation(viewer));
+    const rows = await requestsRepository.findForAdmin(statuses, { stale }, viewerLocation(viewer));
     return rows.map((row) => toRequest(row, viewer));
 }
 
@@ -226,6 +229,8 @@ export async function approveRequest(userId, id) {
     });
     if (!changed) await explainNoChange(id);
     await alertMatchingDonors(row);
+    // Approval makes it public, so it is new to every feed.
+    await requestChanged(id, { isNew: true });
     return toRequest(await requestsRepository.findById(id, viewerLocation(viewer)), viewer);
 }
 
@@ -245,6 +250,7 @@ export async function rejectRequest(userId, id, reason) {
         hospital: row.hospital_name,
         reason,
     });
+    await requestChanged(id);
     return toRequest(row, viewer);
 }
 
@@ -256,4 +262,71 @@ export async function getDocumentLink(userId, id) {
     if (!document) throw new AppError(404, 'DOCUMENT_NOT_FOUND', 'This request has no document you can open.');
     const { url, expiresAt } = documentStorage.signedLink({ storageKey: document.storage_key, format: document.format });
     return { url, expiresAt, name: document.original_name, mime: document.mime };
+}
+
+// Expires an open request: its awaiting responses become void and those donors are told not to go, and the
+// requester is told. Used by the deadline job and by an admin closing a stale request. False if it was not open.
+export async function expireRequest(id) {
+    const voided = await withTransaction(async (client) => {
+        const changed = await requestsRepository.closeRequest(
+            id,
+            { fromStatuses: fromStatesFor('expired'), status: 'expired' },
+            client,
+        );
+        return changed ? voidForClosedRequest(client, id) : null;
+    });
+    if (voided === null) return false;
+    await tellDonorsRequestClosed(voided, id, 'expired');
+    const row = await requestsRepository.findById(id, { lat: null, lng: null });
+    await notifyUser(row.owner_user_id, 'request_expired', {
+        requestId: id,
+        bloodType: row.blood_type,
+        hospital: row.hospital_name,
+    });
+    await requestChanged(id);
+    return true;
+}
+
+// Scheduled job: a donor is on the way but the requester never answered "Did you receive?", so an admin decides
+// (domain-rules.md, confirmation flow step 5). False if it was already flagged or is no longer open.
+export async function flagStale(id) {
+    if (!(await requestsRepository.setStale(id, true))) return false;
+    const row = await requestsRepository.findById(id, { lat: null, lng: null });
+    await notifyAdmins('stale_admin', { requestId: id, hospital: row.hospital_name, bloodType: row.blood_type });
+    await requestChanged(id);
+    return true;
+}
+
+async function loadStaleForAdmin(userId, id) {
+    const viewer = await loadViewer(userId);
+    assertAdmin(viewer);
+    const row = await requestsRepository.findById(id, viewerLocation(viewer));
+    if (!row) throw new AppError(404, 'REQUEST_NOT_FOUND', 'This request does not exist.');
+    if (!row.stale) {
+        throw new AppError(409, 'NOT_STALE', 'Admins can only confirm or close requests that are waiting for an answer.');
+    }
+    return { viewer, row };
+}
+
+// Admin, on a stale request: confirms every donation still waiting, as if the requester had tapped Yes, received.
+export async function adminConfirmWaiting(userId, id) {
+    const { viewer } = await loadStaleForAdmin(userId, id);
+    for (const responseId of await responsesRepository.listAwaitingIds(id)) {
+        try {
+            await confirmResponse(userId, responseId);
+        } catch (err) {
+            // Already handled by someone else in the meantime: nothing to do for that one.
+            if (!(err instanceof AppError && err.status === 409)) throw err;
+        }
+    }
+    await requestsRepository.setStale(id, false);
+    await requestChanged(id);
+    return toRequest(await requestsRepository.findById(id, viewerLocation(viewer)), viewer);
+}
+
+// Admin, on a stale request: closes it as expired instead.
+export async function adminClose(userId, id) {
+    const { viewer } = await loadStaleForAdmin(userId, id);
+    if (!(await expireRequest(id))) await explainNoChange(id);
+    return toRequest(await requestsRepository.findById(id, viewerLocation(viewer)), viewer);
 }

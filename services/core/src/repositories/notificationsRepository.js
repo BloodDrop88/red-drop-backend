@@ -16,6 +16,19 @@ export async function queueForUser(userId, template, params, delayMinutes = 0) {
     return rows[0]?.id ?? null;
 }
 
+// One message for every platform admin with Telegram linked. Returns how many were queued.
+export async function queueForAdmins(template, params) {
+    const { rowCount } = await query(
+        `INSERT INTO core.notifications (user_id, chat_id, template, params)
+         SELECT u.id, t.chat_id, $1, $2
+         FROM identity.users u
+         JOIN core.telegram_links t ON t.user_id = u.id AND t.active
+         WHERE u.platform_role = 'admin'`,
+        [template, params],
+    );
+    return rowCount;
+}
+
 // Withdraws waiting messages that are no longer true, for example a "Did you receive?" for a response
 // that was confirmed on the website first. `match` is compared against the message params.
 export async function cancelWaiting(template, match) {
