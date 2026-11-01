@@ -30,6 +30,8 @@ const schema = z.object({
     // "Did you receive?" with no answer at all. Shorten them for a demo.
     NOSHOW_MINUTES: z.coerce.number().int().min(1).default(1440),
     STALE_MINUTES: z.coerce.number().int().min(1).default(1440),
+    // A walk-in's windows (domain-rules.md default, 24 hours each): to tap I am here, then for staff to decide.
+    WALKIN_WINDOW_MINUTES: z.coerce.number().int().min(1).default(1440),
     // The jobs run every minute in the core service. Turn them off to run a second copy of core without them.
     JOBS_ENABLED: z
         .enum(['true', 'false'])

@@ -4,6 +4,8 @@ import * as requestsRepository from '../repositories/requestsRepository.js';
 import * as responsesRepository from '../repositories/responsesRepository.js';
 import { expireRequest, flagStale } from '../services/requestsService.js';
 import { markNoShow } from '../services/responsesService.js';
+import { expireWalkIn } from '../services/walkInsService.js';
+import * as walkInsRepository from '../repositories/walkInsRepository.js';
 
 // Runs `step` for every id, so one bad row is logged and skipped instead of stopping the rest. Returns how many changed.
 async function each(ids, step, name) {
@@ -29,6 +31,7 @@ export async function runJobs() {
             flagStale,
             'stale',
         ),
+        walkInsExpired: await each(await walkInsRepository.findDueToExpire(), expireWalkIn, 'walk-in expire'),
     };
 }
 
@@ -42,7 +45,7 @@ export function startJobs() {
         async () => {
             try {
                 const result = await runJobs();
-                if (result.expired || result.noShows || result.stale) console.log(`Jobs: ${JSON.stringify(result)}`);
+                if (Object.values(result).some(Boolean)) console.log(`Jobs: ${JSON.stringify(result)}`);
             } catch (err) {
                 console.error('Scheduled jobs failed:', err.message);
             }

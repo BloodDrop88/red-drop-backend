@@ -39,3 +39,24 @@ export async function requestChanged(requestId, { isNew = false } = {}) {
 export function meChanged(userId) {
     getIO()?.to(`user:${userId}`).emit('me:updated', {});
 }
+
+// Sockets are put in their rooms on connect, so a membership that starts or ends later moves the open ones by hand.
+export function joinOrgRoom(userId, orgId) {
+    getIO()?.in(`user:${userId}`).socketsJoin(`org:${orgId}`);
+}
+
+export function leaveOrgRoom(userId, orgId) {
+    getIO()?.in(`user:${userId}`).socketsLeave(`org:${orgId}`);
+}
+
+// Its members or join requests changed, or its registration did: its members and platform admins refetch.
+export function organizationChanged(orgId) {
+    getIO()?.to([`org:${orgId}`, 'admin']).emit('org:updated', { id: orgId });
+}
+
+// A walk-in moved on: the donor and the bank's staff refetch.
+export function walkInChanged(id, status, donorUserId, orgId) {
+    const rooms = [`user:${donorUserId}`];
+    if (orgId) rooms.push(`org:${orgId}`);
+    getIO()?.to(rooms).emit('walkin:updated', { id, status });
+}

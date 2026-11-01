@@ -240,6 +240,8 @@ export async function notYet(userId, responseId) {
         });
     }
     await responsesRepository.recordNotYet(responseId);
+    // Only one question waits at a time, however often Not yet is tapped, and it replaces the first one if still waiting.
+    await cancelPrompts(responseId);
     const request = await requestsRepository.findById(response.request_id, NO_LOCATION);
     await notifyUser(
         viewer.id,

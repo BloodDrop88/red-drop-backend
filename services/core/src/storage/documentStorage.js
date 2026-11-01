@@ -1,9 +1,10 @@
 import { v2 as cloudinary } from 'cloudinary';
 import { env } from '../config/env.js';
 
-// Hospital documents live on Cloudinary as private files: there is no public URL, and the only way to open one
+// Documents live on Cloudinary as private files: there is no public URL, and the only way to open one
 // is a signed link that expires (backend-guide.md, Security: uploads).
-const FOLDER = 'red-drop/request-documents';
+export const REQUEST_DOCUMENTS = 'red-drop/request-documents';
+export const ORGANIZATION_DOCUMENTS = 'red-drop/organization-documents';
 // Cloudinary stores jpg, png and pdf all as "image" resources.
 const RESOURCE_TYPE = 'image';
 
@@ -17,10 +18,10 @@ export function isConfigured() {
 }
 
 // Uploads the file under a random name and returns its storage key.
-export function uploadDocument(buffer) {
+export function uploadDocument(buffer, folder) {
     return new Promise((resolve, reject) => {
         const stream = cloudinary.uploader.upload_stream(
-            { type: 'private', resource_type: RESOURCE_TYPE, folder: FOLDER, unique_filename: true, overwrite: false },
+            { type: 'private', resource_type: RESOURCE_TYPE, folder, unique_filename: true, overwrite: false },
             (err, result) => (err ? reject(err) : resolve({ storageKey: result.public_id })),
         );
         stream.end(buffer);

@@ -27,3 +27,8 @@ export async function confirm(req, res) {
 export async function listMine(req, res) {
     res.json(await responsesService.listMine(req.user.id));
 }
+
+export async function notYet(req, res) {
+    const { id } = responseParams.parse(req.params);
+    res.json(await responsesService.notYet(req.user.id, id));
+}

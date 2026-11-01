@@ -6,7 +6,7 @@ import * as organizationsRepository from '../repositories/organizationsRepositor
 import * as responsesRepository from '../repositories/responsesRepository.js';
 import * as documentsRepository from '../repositories/documentsRepository.js';
 import * as documentStorage from '../storage/documentStorage.js';
-import { detectDocumentType } from '../utils/fileTypes.js';
+import { storeDocument } from './documentsService.js';
 import { loadViewer, viewerLocation } from './viewerService.js';
 import { alertMatchingDonors } from './matchingService.js';
 import { notifyAdmins, notifyUser } from './notificationsService.js';
@@ -122,19 +122,6 @@ export async function listMyRequests(userId) {
     return rows.map((row) => toRequest(row, viewer));
 }
 
-// Checks an uploaded file and stores it. Returns what the documents table needs, or throws a field error.
-async function storeDocument(document) {
-    const type = detectDocumentType(document.buffer);
-    if (!type) throw fieldError('document', 'Attach a photo (JPG or PNG) or a PDF.');
-    try {
-        const { storageKey } = await documentStorage.uploadDocument(document.buffer);
-        return { storageKey, ...type, originalName: document.originalName.slice(0, 200), sizeBytes: document.buffer.length };
-    } catch (err) {
-        console.error('Document upload failed:', err.message);
-        throw new AppError(502, 'DOCUMENT_UPLOAD_FAILED', 'The document could not be saved. Try again in a moment.');
-    }
-}
-
 export async function createRequest(userId, input, document = null) {
     const viewer = await loadViewer(userId);
     if (viewer.isAdmin) {
@@ -154,7 +141,7 @@ export async function createRequest(userId, input, document = null) {
     if (!isStaff && documentStorage.isConfigured() && !document) {
         throw fieldError('document', 'Attach a hospital document (a photo or PDF of the request slip or doctor\'s note).');
     }
-    const stored = document && documentStorage.isConfigured() ? await storeDocument(document) : null;
+    const stored = document && documentStorage.isConfigured() ? await storeDocument(document, documentStorage.REQUEST_DOCUMENTS) : null;
 
     const status = isStaff ? 'verified' : 'pending';
     let id;

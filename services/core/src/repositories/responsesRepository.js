@@ -96,11 +96,11 @@ export async function creditDonor(client, { donorUserId, donationDate }) {
     );
 }
 
-export async function logDonation(client, { orgId, donorUserId, sourceId, outcome, handledBy }) {
+export async function logDonation(client, { orgId, donorUserId, kind = 'request', sourceId, outcome, handledBy }) {
     await client.query(
         `INSERT INTO core.donation_log (org_id, donor_user_id, kind, source_id, outcome, handled_by)
-         VALUES ($1, $2, 'request', $3, $4, $5)`,
-        [orgId, donorUserId, sourceId, outcome, handledBy],
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [orgId, donorUserId, kind, sourceId, outcome, handledBy],
     );
 }
 

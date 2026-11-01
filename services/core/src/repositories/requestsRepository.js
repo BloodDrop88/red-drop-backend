@@ -178,3 +178,15 @@ export async function setStale(id, stale) {
     );
     return rows[0]?.id ?? null;
 }
+
+// Open requests at this hospital, for offering a walk-in donor "donate for that request". Most urgent first.
+export async function findOpenForHospital(orgId) {
+    const { rows } = await query(
+        `SELECT r.* FROM core.blood_requests r
+         WHERE r.hospital_org_id = $1 AND r.status IN ('verified', 'responding') AND r.expires_at > now()
+         ${BY_URGENCY_THEN_NEWEST}
+         LIMIT 50`,
+        [orgId],
+    );
+    return rows;
+}

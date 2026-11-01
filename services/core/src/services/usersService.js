@@ -7,6 +7,8 @@ import * as telegramRepository from '../repositories/telegramRepository.js';
 
 // Display only: confirm the claim before publishing it (domain-rules.md).
 const LIVES_PER_DONATION = 3;
+// How long a declined request or registration is still shown on the website.
+const SHOW_DECLINE_DAYS = 7;
 
 function toDonor(profile) {
     if (!profile) return null;
@@ -33,6 +35,7 @@ function toMembership(membership) {
         role: membership.role,
         status: membership.status,
         title: membership.title,
+        since: membership.status === 'active' ? membership.decided_at : null,
     };
 }
 
@@ -44,6 +47,7 @@ export async function getMe(userId) {
         telegramRepository.findLink(userId),
     ]);
     if (!user) throw new AppError(404, 'USER_NOT_FOUND', 'This account no longer exists.');
+    const declined = membership ? null : await membershipsRepository.findRecentlyDeclined(userId, SHOW_DECLINE_DAYS);
 
     return {
         id: user.id,
@@ -53,5 +57,12 @@ export async function getMe(userId) {
         donor: toDonor(donorProfile),
         telegram: { linked: Boolean(telegramLink?.active), username: telegramLink?.username ?? null },
         membership: toMembership(membership),
+        lastDecline: declined
+            ? {
+                  organizationName: declined.org_name,
+                  kind: declined.role === 'org_admin' ? 'registration' : 'join_request',
+                  reason: declined.role === 'org_admin' ? declined.decline_reason : null,
+              }
+            : null,
     };
 }

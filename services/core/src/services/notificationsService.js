@@ -33,6 +33,15 @@ export async function cancelWaiting(template, match) {
     }
 }
 
+export async function editSentMessages(template, match, newTemplate, params, { exceptUserId = null } = {}) {
+    try {
+        return await notificationsRepository.queueEdits(template, match, newTemplate, params, exceptUserId);
+    } catch (err) {
+        console.error(`Could not queue edits of ${template}:`, err.message);
+        return 0;
+    }
+}
+
 export async function claimForBot(limit) {
     const rows = await notificationsRepository.claim(limit);
     return rows.map((row) => ({
@@ -41,6 +50,8 @@ export async function claimForBot(limit) {
         template: row.template,
         params: row.params,
         attempt: row.attempts,
+        // Set when this edits an earlier message instead of sending a new one.
+        editMessageId: row.edit_message_id === null ? null : Number(row.edit_message_id),
     }));
 }
 

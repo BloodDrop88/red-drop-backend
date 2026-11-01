@@ -40,6 +40,20 @@ export async function cancelWaiting(template, match) {
     return rowCount;
 }
 
+// Queues an edit of every message of `template` already sent that matches `match`, so each staff member's
+// copy shows what happened. Returns how many were queued. `exceptUserId` is the person whose tap already edited theirs.
+export async function queueEdits(template, match, newTemplate, params, exceptUserId = null) {
+    const { rowCount } = await query(
+        `INSERT INTO core.notifications (user_id, chat_id, template, params, edit_message_id)
+         SELECT user_id, chat_id, $3, $4, message_id
+         FROM core.notifications
+         WHERE template = $1 AND status = 'sent' AND message_id IS NOT NULL AND params @> $2
+           AND ($5::uuid IS NULL OR user_id <> $5)`,
+        [template, match, newTemplate, params, exceptUserId],
+    );
+    return rowCount;
+}
+
 // Hands the bot the oldest waiting messages. SKIP LOCKED lets two bot copies claim at once without double-sending.
 export async function claim(limit) {
     const { rows } = await query(
@@ -53,7 +67,7 @@ export async function claim(limit) {
              LIMIT $1
              FOR UPDATE SKIP LOCKED
          )
-         RETURNING id, chat_id, template, params, attempts`,
+         RETURNING id, chat_id, template, params, attempts, edit_message_id`,
         [limit, STALE_CLAIM_MINUTES],
     );
     return rows;
