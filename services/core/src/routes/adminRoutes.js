@@ -3,12 +3,14 @@ import { requireAuth } from '../middleware/auth.js';
 import * as requestsController from '../controllers/requestsController.js';
 import * as organizationsController from '../controllers/organizationsController.js';
 import * as statsController from '../controllers/statsController.js';
+import * as usersController from '../controllers/usersController.js';
 
 // Every admin action checks platformRole in its service function.
 export const adminRoutes = Router();
 
 adminRoutes.use(requireAuth);
 adminRoutes.get('/stats', statsController.adminStats);
+adminRoutes.get('/users', usersController.adminList);
 adminRoutes.get('/requests', requestsController.adminList);
 adminRoutes.post('/requests/:id/approve', requestsController.adminApprove);
 adminRoutes.post('/requests/:id/reject', requestsController.adminReject);

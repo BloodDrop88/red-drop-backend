@@ -8,3 +8,19 @@ export async function findUserById(id) {
     );
     return rows[0] ?? null;
 }
+
+// For the admin's Users page. The search also matches a whole phone number typed the local way.
+export async function listForAdmin({ search, phone }) {
+    const { rows } = await query(
+        `SELECT u.id, u.name, u.contact, u.platform_role, u.created_at, d.blood_type, o.name AS org_name
+         FROM identity.users u
+         LEFT JOIN core.donor_profiles d ON d.user_id = u.id
+         LEFT JOIN core.org_memberships m ON m.user_id = u.id AND m.status IN ('pending', 'active')
+         LEFT JOIN core.organizations o ON o.id = m.org_id
+         WHERE $1::text IS NULL OR u.name ILIKE '%' || $1 || '%' OR u.contact ILIKE '%' || $1 || '%' OR u.contact = $2
+         ORDER BY u.created_at DESC
+         LIMIT 100`,
+        [search || null, phone],
+    );
+    return rows;
+}

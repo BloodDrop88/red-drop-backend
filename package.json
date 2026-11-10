@@ -10,7 +10,8 @@
     "start": "node scripts/start-all.js",
     "dev": "concurrently -n gateway,auth,core -c cyan,green,magenta \"npm run dev --prefix services/gateway\" \"npm run dev --prefix services/auth\" \"npm run dev --prefix services/core\"",
     "migrate": "npm run migrate --prefix services/auth && npm run migrate --prefix services/core",
-    "seed": "npm run seed --prefix services/auth && npm run seed --prefix services/core"
+    "seed": "npm run seed --prefix services/auth && npm run seed --prefix services/core",
+    "seed:qa": "npm run seed:qa --prefix services/auth && npm run seed:qa --prefix services/core"
   },
   "repository": {
     "type": "git",

@@ -3,6 +3,7 @@ import { BLOOD_TYPES } from '../utils/blood.js';
 import * as usersService from '../services/usersService.js';
 import * as donorService from '../services/donorService.js';
 import * as telegramService from '../services/telegramService.js';
+import * as notificationsService from '../services/notificationsService.js';
 
 const donorProfileSchema = z
     .object({
@@ -44,5 +45,22 @@ export async function createTelegramLinkToken(req, res) {
 
 export async function deleteTelegram(req, res) {
     await telegramService.unlinkUser(req.user.id);
+    res.status(204).end();
+}
+
+const inboxQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) });
+const markReadSchema = z.object({
+    ids: z.array(z.uuid('Unknown notification.')).max(100).optional(),
+});
+
+export async function listNotifications(req, res) {
+    const { limit } = inboxQuery.parse(req.query);
+    res.json(await notificationsService.listInbox(req.user.id, limit));
+}
+
+// No ids: everything is marked read (opening the list does this).
+export async function markNotificationsRead(req, res) {
+    const { ids } = markReadSchema.parse(req.body ?? {});
+    await notificationsService.markInboxRead(req.user.id, ids);
     res.status(204).end();
 }

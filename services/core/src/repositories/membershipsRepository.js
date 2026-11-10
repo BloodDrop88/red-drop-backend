@@ -126,3 +126,14 @@ export async function findRecentlyDeclined(userId, days) {
     );
     return rows[0] ?? null;
 }
+
+// Makes an active member an org_admin or staff. Null when the membership is not active any more.
+export async function setRole(client, id, role) {
+    const { rows } = await client.query(
+        `UPDATE core.org_memberships SET role = $2
+         WHERE id = $1 AND status = 'active'
+         RETURNING *`,
+        [id, role],
+    );
+    return rows[0] ?? null;
+}

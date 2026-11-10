@@ -52,9 +52,16 @@ function toJoinRequest(row) {
     };
 }
 
-// No phone numbers here: members see each other's names and positions only.
-function toMember(row) {
-    return { id: row.id, name: row.user_name, role: row.role, title: row.title, since: row.decided_at };
+// No phone numbers here: members see each other's names and positions only. `isMe` marks the viewer's own row.
+function toMember(row, viewerId) {
+    return {
+        id: row.id,
+        name: row.user_name,
+        role: row.role,
+        title: row.title,
+        since: row.decided_at,
+        isMe: row.user_id === viewerId,
+    };
 }
 
 function assertPlatformAdmin(viewer) {
@@ -196,7 +203,43 @@ export async function listJoinRequests(userId, orgId) {
 export async function listMembers(userId, orgId) {
     const viewer = await loadViewer(userId);
     if (viewer.orgId !== orgId) throw new AppError(403, 'FORBIDDEN', 'Only members of this organization can see its members.');
-    return (await membershipsRepository.listActive(orgId)).map(toMember);
+    return (await membershipsRepository.listActive(orgId)).map((row) => toMember(row, viewer.id));
+}
+
+// An org admin makes an active member an org admin, or makes an org admin (themselves included) staff again.
+// This is how an organization is handed over: make someone else admin, then step down or leave.
+// Returns the updated member list. The organization's row is locked, as in leaving, so two admins stepping down
+// at once cannot leave it with none.
+export async function changeMemberRole(userId, orgId, memberId, role) {
+    const viewer = await loadViewer(userId);
+    assertOrgAdmin(viewer, orgId);
+
+    const changed = await withTransaction(async (client) => {
+        await organizationsRepository.lockForUpdate(client, orgId);
+        const member = await membershipsRepository.findById(memberId, client);
+        if (!member || member.org_id !== orgId || member.status !== 'active') {
+            throw new AppError(404, 'MEMBER_NOT_FOUND', 'This person is not a member of this organization.');
+        }
+        if (member.role === role) return null;
+        if (role === 'staff' && (await membershipsRepository.countActiveAdmins(client, orgId)) <= 1) {
+            throw new AppError(
+                409,
+                'LAST_ORG_ADMIN',
+                'This is the only admin of the organization. Make another member an admin first.',
+            );
+        }
+        return membershipsRepository.setRole(client, memberId, role);
+    });
+
+    if (changed) {
+        if (changed.user_id !== viewer.id) {
+            const org = await organizationsRepository.findById(orgId);
+            await notifyUser(changed.user_id, 'role_changed', { organization: org.name, role });
+        }
+        meChanged(changed.user_id);
+        organizationChanged(orgId);
+    }
+    return (await membershipsRepository.listActive(orgId)).map((row) => toMember(row, viewer.id));
 }
 
 function toDonation(row) {
@@ -270,7 +313,7 @@ export async function leaveMembership(userId) {
                 throw new AppError(
                     409,
                     'LAST_ORG_ADMIN',
-                    'You are the only admin of this organization, so nobody could review its join requests. Contact Red Drop to hand it over.',
+                    'You are the only admin of this organization, so nobody could review its join requests. Make another member an admin first.',
                 );
             }
         }

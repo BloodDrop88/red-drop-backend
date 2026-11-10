@@ -18,3 +18,5 @@ meRoutes.post('/telegram/link-token', meController.createTelegramLinkToken);
 meRoutes.delete('/telegram', meController.deleteTelegram);
 meRoutes.delete('/membership', organizationsController.leave);
 meRoutes.get('/walk-ins', walkInsController.listMine);
+meRoutes.get('/notifications', meController.listNotifications);
+meRoutes.post('/notifications/read', meController.markNotificationsRead);

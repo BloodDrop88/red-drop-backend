@@ -125,3 +125,15 @@ export async function adminDecline(req, res) {
     const { reason } = declineSchema.parse(req.body);
     res.json(await organizationsService.declineOrganization(req.user.id, id, reason));
 }
+
+const memberParams = z.object({
+    id: z.uuid('This organization does not exist.'),
+    memberId: z.uuid('This person is not a member of this organization.'),
+});
+const roleSchema = z.object({ role: z.enum(['org_admin', 'staff'], { error: 'Choose org_admin or staff.' }) });
+
+export async function changeMemberRole(req, res) {
+    const { id, memberId } = memberParams.parse(req.params);
+    const { role } = roleSchema.parse(req.body);
+    res.json(await organizationsService.changeMemberRole(req.user.id, id, memberId, role));
+}

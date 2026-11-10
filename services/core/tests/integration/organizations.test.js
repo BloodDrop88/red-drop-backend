@@ -379,4 +379,83 @@ describe('organizations and membership', { skip: TEST_DATABASE_URL ? false : 'se
         const { body: requests } = await call(owner, 'GET', `/organizations/${org.id}/join-requests`);
         assert.deepEqual(requests, []);
     });
+    async function activeMember(org, owner, name) {
+        const { user, requestId } = await pendingJoin(org, name);
+        assert.equal((await call(owner, 'POST', `/join-requests/${requestId}/approve`)).status, 204);
+        const { body: members } = await call(owner, 'GET', `/organizations/${org.id}/members`);
+        return { user, memberId: members.find((m) => m.name === name).id };
+    }
+
+    test('handing over: make another member admin, step down, then leave', async () => {
+        const { org, owner } = await verifiedOrg();
+        const { user: next, memberId } = await activeMember(org, owner, 'Next Admin');
+        await linkTelegram(next);
+
+        const promoted = await call(owner, 'POST', `/organizations/${org.id}/members/${memberId}/role`, { role: 'org_admin' });
+        assert.equal(promoted.status, 200);
+        assert.equal(promoted.body.find((m) => m.id === memberId).role, 'org_admin');
+        assert.equal(promoted.body.find((m) => m.isMe).name, 'Owner Person');
+        assert.equal((await me(next)).membership.role, 'org_admin');
+        const told = (await queuedTemplates(next)).find((n) => n.template === 'role_changed');
+        assert.deepEqual(told.params, { organization: org.name, role: 'org_admin' });
+
+        // The new admin can now review join requests.
+        assert.equal((await call(next, 'GET', `/organizations/${org.id}/join-requests`)).status, 200);
+
+        // The old admin steps down to staff, then can leave.
+        const ownerRow = promoted.body.find((m) => m.isMe);
+        const steppedDown = await call(owner, 'POST', `/organizations/${org.id}/members/${ownerRow.id}/role`, { role: 'staff' });
+        assert.equal(steppedDown.status, 200);
+        assert.equal((await me(owner)).membership.role, 'staff');
+        assert.equal((await call(owner, 'GET', `/organizations/${org.id}/join-requests`)).status, 403);
+        assert.equal((await call(owner, 'DELETE', '/me/membership')).status, 200);
+    });
+
+    test('changing roles: only this organization\'s admins, never the last admin, only active members', async () => {
+        const { org, owner } = await verifiedOrg();
+        const { user: staff, memberId } = await activeMember(org, owner, 'Plain Staff');
+        const path = `/organizations/${org.id}/members/${memberId}/role`;
+
+        assert.equal((await call(staff, 'POST', path, { role: 'org_admin' })).status, 403, 'staff cannot promote');
+        const { owner: otherOwner } = await verifiedOrg();
+        assert.equal((await call(otherOwner, 'POST', path, { role: 'org_admin' })).status, 403);
+        assert.equal((await call(owner, 'POST', path, { role: 'boss' })).status, 400);
+
+        const { body: members } = await call(owner, 'GET', `/organizations/${org.id}/members`);
+        const ownerRow = members.find((m) => m.isMe);
+        const last = await call(owner, 'POST', `/organizations/${org.id}/members/${ownerRow.id}/role`, { role: 'staff' });
+        assert.equal(last.status, 409);
+        assert.equal(last.body.error.code, 'LAST_ORG_ADMIN');
+        assert.equal((await me(owner)).membership.role, 'org_admin');
+
+        // Asking for the role someone already has changes nothing.
+        assert.equal((await call(owner, 'POST', path, { role: 'staff' })).status, 200);
+
+        // A pending join request or someone who left is not a member.
+        const { requestId } = await pendingJoin(org, 'Still Pending');
+        assert.equal(
+            (await call(owner, 'POST', `/organizations/${org.id}/members/${requestId}/role`, { role: 'org_admin' })).status,
+            404,
+        );
+        assert.equal((await call(staff, 'DELETE', '/me/membership')).status, 200);
+        assert.equal((await call(owner, 'POST', path, { role: 'org_admin' })).status, 404);
+    });
+
+    test('two admins stepping down at once leave one admin', async () => {
+        const { org, owner } = await verifiedOrg();
+        const { user: second, memberId } = await activeMember(org, owner, 'Second Admin');
+        await call(owner, 'POST', `/organizations/${org.id}/members/${memberId}/role`, { role: 'org_admin' });
+        const { body: members } = await call(owner, 'GET', `/organizations/${org.id}/members`);
+        const ownerRow = members.find((m) => m.isMe);
+        const results = await Promise.all([
+            call(owner, 'POST', `/organizations/${org.id}/members/${ownerRow.id}/role`, { role: 'staff' }),
+            call(second, 'POST', `/organizations/${org.id}/members/${memberId}/role`, { role: 'staff' }),
+        ]);
+        assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+        const { rows } = await pool.query(
+            "SELECT count(*)::int AS count FROM core.org_memberships WHERE org_id = $1 AND role = 'org_admin' AND status = 'active'",
+            [org.id],
+        );
+        assert.equal(rows[0].count, 1);
+    });
 });

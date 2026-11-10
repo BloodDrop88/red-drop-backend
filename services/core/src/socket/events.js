@@ -40,6 +40,12 @@ export function meChanged(userId) {
     getIO()?.to(`user:${userId}`).emit('me:updated', {});
 }
 
+// New entries in these users' notification lists, so their bells refetch the unread count.
+export function inboxChanged(userIds) {
+    if (userIds.length === 0) return;
+    getIO()?.to(userIds.map((id) => `user:${id}`)).emit('inbox:updated', {});
+}
+
 // Sockets are put in their rooms on connect, so a membership that starts or ends later moves the open ones by hand.
 export function joinOrgRoom(userId, orgId) {
     getIO()?.in(`user:${userId}`).socketsJoin(`org:${orgId}`);

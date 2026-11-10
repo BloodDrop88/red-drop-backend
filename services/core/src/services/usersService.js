@@ -1,9 +1,11 @@
 import { AppError } from '../utils/errors.js';
 import { eligibleFrom } from '../utils/eligibility.js';
+import { normalizePhone } from '../utils/phone.js';
 import * as usersRepository from '../repositories/usersRepository.js';
 import * as donorProfilesRepository from '../repositories/donorProfilesRepository.js';
 import * as membershipsRepository from '../repositories/membershipsRepository.js';
 import * as telegramRepository from '../repositories/telegramRepository.js';
+import { loadViewer } from './viewerService.js';
 
 // Display only: confirm the claim before publishing it (domain-rules.md).
 const LIVES_PER_DONATION = 3;
@@ -65,4 +67,19 @@ export async function getMe(userId) {
               }
             : null,
     };
+}
+
+export async function adminListUsers(userId, search) {
+    const viewer = await loadViewer(userId);
+    if (!viewer.isAdmin) throw new AppError(403, 'FORBIDDEN', 'Only platform admins can do this.');
+    const rows = await usersRepository.listForAdmin({ search, phone: search ? normalizePhone(search) : null });
+    return rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        contact: row.contact,
+        platformRole: row.platform_role,
+        bloodType: row.blood_type,
+        organizationName: row.org_name,
+        createdAt: row.created_at,
+    }));
 }

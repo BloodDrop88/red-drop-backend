@@ -13,5 +13,6 @@ organizationsRoutes.get('/:id', organizationsController.getOne);
 organizationsRoutes.post('/:id/join-requests', organizationsController.requestToJoin);
 organizationsRoutes.get('/:id/join-requests', organizationsController.listJoinRequests);
 organizationsRoutes.get('/:id/members', organizationsController.listMembers);
+organizationsRoutes.post('/:id/members/:memberId/role', organizationsController.changeMemberRole);
 organizationsRoutes.get('/:id/donations', organizationsController.listDonations);
 organizationsRoutes.get('/:id/walk-ins', walkInsController.listAtDesk);
