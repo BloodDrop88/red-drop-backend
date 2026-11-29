@@ -20,3 +20,4 @@ adminRoutes.get('/organizations', organizationsController.adminList);
 adminRoutes.get('/organizations/:id/document', organizationsController.adminDocumentLink);
 adminRoutes.post('/organizations/:id/verify', organizationsController.adminVerify);
 adminRoutes.post('/organizations/:id/decline', organizationsController.adminDecline);
+adminRoutes.get('/join-requests', organizationsController.adminJoinRequests);

@@ -1,9 +1,12 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
+import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { withTransaction } from '../config/db.js';
 import { AppError } from '../utils/errors.js';
+import { verifyTelegramLogin } from '../utils/telegramLogin.js';
 import * as telegramRepository from '../repositories/telegramRepository.js';
 import * as usersRepository from '../repositories/usersRepository.js';
+import { catchUpDonor } from './matchingService.js';
 
 // Long enough to switch to Telegram and tap Start, short enough that a leaked link soon stops working.
 const LINK_TOKEN_MINUTES = 15;
@@ -17,6 +20,37 @@ export async function createLinkToken(userId) {
         deepLink: `https://t.me/${env.TELEGRAM_BOT_USERNAME}?start=${token}`,
         expiresAt: row.expires_at,
     };
+}
+
+// Someone who logged in with Telegram and allowed the bot to message them: link that chat with no deep link.
+// The signed login data proves the Telegram account is theirs, as /start <token> does.
+export async function linkFromLogin(userId, data) {
+    if (!env.TELEGRAM_BOT_TOKEN) {
+        throw new AppError(503, 'PROVIDER_NOT_CONFIGURED', 'Connect Telegram from your Profile instead.');
+    }
+    verifyTelegramLogin(data, env.TELEGRAM_BOT_TOKEN);
+    await withTransaction((client) =>
+        telegramRepository.saveLink(client, { userId, chatId: String(data.id), username: data.username ?? null }),
+    );
+    // Requests open now that they only saw on the website (or not at all) go to Telegram too.
+    await catchUpDonor(userId);
+}
+
+// Someone who signed up through the Telegram app (the bot asked "Log in to Red Drop?" and they tapped Yes): the auth
+// service hands the website a 15-minute ticket naming that chat, signed with a key derived from JWT_SECRET.
+const linkKey = createHmac('sha256', env.JWT_SECRET).update('red-drop telegram link').digest();
+
+export async function linkFromTicket(userId, ticket) {
+    let payload;
+    try {
+        payload = jwt.verify(ticket, linkKey, { algorithms: ['HS256'], audience: 'telegram-link' });
+    } catch {
+        throw new AppError(401, 'TELEGRAM_LINK_TICKET_INVALID', 'Connect Telegram from your Profile instead.');
+    }
+    await withTransaction((client) =>
+        telegramRepository.saveLink(client, { userId, chatId: String(payload.chatId), username: payload.username ?? null }),
+    );
+    await catchUpDonor(userId);
 }
 
 export async function unlinkUser(userId) {
@@ -34,6 +68,7 @@ export async function linkChat({ token, chatId, username }) {
         await telegramRepository.saveLink(client, { userId: row.user_id, chatId, username });
         return row.user_id;
     });
+    await catchUpDonor(userId);
     const user = await usersRepository.findUserById(userId);
     return { linked: true, firstName: user.name.split(' ')[0] };
 }

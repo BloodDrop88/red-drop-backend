@@ -34,15 +34,32 @@ export async function insertPending(client, { orgId, userId, role, title, staffI
 }
 
 // Pending to active or declined. Null when someone already handled it (first tap wins).
-export async function decide(id, { status, decidedBy }) {
+// `role` (org_admin) is set only when a platform admin approves someone into an organization that has no admin.
+export async function decide(id, { status, decidedBy, role = null }) {
     const { rows } = await query(
         `UPDATE core.org_memberships
-         SET status = $2, decided_by = $3, decided_at = now()
+         SET status = $2, decided_by = $3, decided_at = now(), role = COALESCE($4, role)
          WHERE id = $1 AND status = 'pending'
          RETURNING *`,
-        [id, status, decidedBy],
+        [id, status, decidedBy, role],
     );
     return rows[0] ?? null;
+}
+
+// Join requests to verified organizations that have no active admin, so only a platform admin can review them.
+export async function listPendingWithoutAdmin() {
+    const { rows } = await query(
+        `SELECT m.*, u.name AS user_name, o.name AS org_name
+         FROM core.org_memberships m
+         JOIN identity.users u ON u.id = m.user_id
+         JOIN core.organizations o ON o.id = m.org_id
+         WHERE m.status = 'pending' AND m.role = 'staff' AND o.status = 'verified'
+           AND NOT EXISTS (
+               SELECT 1 FROM core.org_memberships a WHERE a.org_id = m.org_id AND a.role = 'org_admin' AND a.status = 'active'
+           )
+         ORDER BY m.created_at`,
+    );
+    return rows;
 }
 
 // The applicant's membership follows the platform admin's decision on their registration.

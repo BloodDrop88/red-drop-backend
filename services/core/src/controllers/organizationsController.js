@@ -89,10 +89,18 @@ export async function listDonations(req, res) {
     res.json(await organizationsService.listDonations(req.user.id, id, filter));
 }
 
+// `role` is for platform admins approving someone into an organization with no admin; org admins approve as staff.
+const approveBody = z.object({ role: z.enum(['staff', 'org_admin']).default('staff') });
+
 export async function approveJoinRequest(req, res) {
     const { id } = joinRequestParams.parse(req.params);
-    await organizationsService.approveJoinRequest(req.user.id, id);
+    const { role } = approveBody.parse(req.body ?? {});
+    await organizationsService.approveJoinRequest(req.user.id, id, role);
     res.status(204).end();
+}
+
+export async function adminJoinRequests(req, res) {
+    res.json(await organizationsService.listJoinRequestsForAdmin(req.user.id));
 }
 
 export async function declineJoinRequest(req, res) {

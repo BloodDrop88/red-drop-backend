@@ -31,6 +31,9 @@ const authLimiter = rateLimit({
     limit: 100,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
+    // Not counted: the website asking every few seconds whether a Telegram app login was approved (it needs the
+    // login's secret), and the bot's calls (they carry the bot secret and all come from the bot's one address).
+    skip: (req) => req.path === '/telegram/app-login/poll' || req.path.startsWith('/bot/'),
     handler: (req, res) => {
         sendError(res, 429, 'TOO_MANY_REQUESTS', 'Too many attempts. Try again in 15 minutes.');
     },

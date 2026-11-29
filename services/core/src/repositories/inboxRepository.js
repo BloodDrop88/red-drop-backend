@@ -1,7 +1,12 @@
 import { query } from '../config/db.js';
 
+// Nothing is written for a deleted account (a walk-in at the desk can still be confirmed after the donor deleted it).
 export async function insertForUser(userId, template, params) {
-    await query('INSERT INTO core.inbox (user_id, template, params) VALUES ($1, $2, $3)', [userId, template, params]);
+    await query(
+        `INSERT INTO core.inbox (user_id, template, params)
+         SELECT id, $2, $3 FROM identity.users WHERE id = $1 AND deleted_at IS NULL`,
+        [userId, template, params],
+    );
 }
 
 // One entry for every platform admin. Returns their ids, so their bells can be told.

@@ -21,6 +21,12 @@ const schema = z.object({
     BOT_SHARED_SECRET: z.string().min(1),
     // Used to build the t.me/<username>?start=<token> link for connecting Telegram.
     TELEGRAM_BOT_USERNAME: z.string().min(1).default('RedDropKH_bot'),
+    // Optional, the bot's token. Used only to check Telegram's login signature, so someone who signed up with Telegram
+    // can turn on alerts in the same step (POST /me/telegram/login).
+    TELEGRAM_BOT_TOKEN: z.preprocess(
+        (value) => (typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined),
+        z.string().min(1).optional(),
+    ),
     // When the requester is asked "Did you receive the blood?" after a donor responds, and again after Not yet
     // (domain-rules.md defaults: 2 hours, then 4 hours). Set them to 1 for a live demo.
     CONFIRM_PROMPT_DELAY_MINUTES: z.coerce.number().int().min(0).default(120),

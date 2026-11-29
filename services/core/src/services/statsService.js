@@ -10,6 +10,7 @@ export async function adminStats(userId) {
         requestsToReview: counts.requests_to_review,
         needConfirmation: counts.need_confirmation,
         organizationsToVerify: counts.organizations_to_verify,
+        joinRequestsToReview: counts.join_requests_to_review,
         donorsAlertedToday: counts.donors_alerted_today,
         requestsPerDay: week,
     };

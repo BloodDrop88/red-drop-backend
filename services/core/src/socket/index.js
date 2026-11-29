@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import { Server } from 'socket.io';
 import { env } from '../config/env.js';
 import { loadViewer } from '../services/viewerService.js';
+import { isActive } from '../repositories/usersRepository.js';
 
 let io = null;
 
@@ -14,9 +15,10 @@ export function initSocket(httpServer) {
     io = new Server(httpServer, { cors: { origin: env.FRONTEND_URL } });
 
     // A socket must carry the same token as the API: io({ auth: { token } }). It is checked once, on connect.
-    io.use((socket, next) => {
+    io.use(async (socket, next) => {
         try {
             const payload = jwt.verify(socket.handshake.auth?.token ?? '', env.JWT_SECRET, { algorithms: ['HS256'] });
+            if (!(await isActive(payload.sub))) return next(new Error('INVALID_TOKEN'));
             socket.data.userId = payload.sub;
             next();
         } catch {

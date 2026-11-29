@@ -1,4 +1,4 @@
-import { withTransaction } from '../config/db.js';
+import { query, withTransaction } from '../config/db.js';
 import { AppError, fieldError } from '../utils/errors.js';
 import * as organizationsRepository from '../repositories/organizationsRepository.js';
 import * as membershipsRepository from '../repositories/membershipsRepository.js';
@@ -180,15 +180,10 @@ export async function requestToJoin(userId, orgId, input) {
 
     const me = await usersService.getMe(viewer.id);
     const adminIds = await membershipsRepository.findActiveAdminIds(orgId);
-    await Promise.all(
-        adminIds.map((id) =>
-            notifyUser(id, 'join_request', {
-                organization: org.name,
-                applicantFirstName: me.name.split(' ')[0],
-                title: input.title,
-            }),
-        ),
-    );
+    const params = { organization: org.name, applicantFirstName: me.name.split(' ')[0], title: input.title };
+    await Promise.all(adminIds.map((id) => notifyUser(id, 'join_request', params)));
+    // Nobody at the organization can review it, so Red Drop's admins are asked instead.
+    if (adminIds.length === 0) await notifyAdmins('join_request_unmanaged', params);
     meChanged(viewer.id);
     organizationChanged(orgId);
     return me;
@@ -272,13 +267,41 @@ export async function listDonations(userId, orgId, filter) {
     };
 }
 
-async function decideJoinRequest(userId, id, status) {
+// Platform admins: join requests that no organization admin can review (the organization has none yet).
+export async function listJoinRequestsForAdmin(userId) {
+    const viewer = await loadViewer(userId);
+    if (!viewer.isAdmin) throw new AppError(403, 'FORBIDDEN', 'Only platform admins can do this.');
+    return (await membershipsRepository.listPendingWithoutAdmin()).map((row) => ({
+        ...toJoinRequest(row),
+        organizationName: row.org_name,
+    }));
+}
+
+// The organization's admin decides; a platform admin decides only while the organization has no admin, and may make
+// the person its admin (`role: 'org_admin'`), so the organization can run itself from then on.
+async function decideJoinRequest(userId, id, status, role = 'staff') {
     const viewer = await loadViewer(userId);
     const request = await membershipsRepository.findById(id);
-    if (!request) throw new AppError(404, 'JOIN_REQUEST_NOT_FOUND', 'This join request does not exist.');
-    assertOrgAdmin(viewer, request.org_id);
+    // Join requests are pending staff memberships; a registration's applicant is decided by verifying the organization.
+    if (!request || request.role !== 'staff') {
+        throw new AppError(404, 'JOIN_REQUEST_NOT_FOUND', 'This join request does not exist.');
+    }
+    if (viewer.isAdmin) {
+        if ((await membershipsRepository.countActiveAdmins({ query }, request.org_id)) > 0) {
+            throw new AppError(403, 'HAS_ORG_ADMIN', 'This organization has its own admin, who reviews its join requests.');
+        }
+    } else {
+        assertOrgAdmin(viewer, request.org_id);
+        if (role === 'org_admin') {
+            throw new AppError(403, 'FORBIDDEN', 'Approve them as staff, then make them an admin from the members list.');
+        }
+    }
 
-    const decided = await membershipsRepository.decide(id, { status, decidedBy: viewer.id });
+    const decided = await membershipsRepository.decide(id, {
+        status,
+        decidedBy: viewer.id,
+        role: status === 'active' && role === 'org_admin' ? 'org_admin' : null,
+    });
     if (!decided) {
         throw new AppError(409, 'INVALID_TRANSITION', 'This join request was already handled.', { status: request.status });
     }
@@ -290,8 +313,8 @@ async function decideJoinRequest(userId, id, status) {
     organizationChanged(decided.org_id);
 }
 
-export function approveJoinRequest(userId, id) {
-    return decideJoinRequest(userId, id, 'active');
+export function approveJoinRequest(userId, id, role) {
+    return decideJoinRequest(userId, id, 'active', role);
 }
 
 export function declineJoinRequest(userId, id) {

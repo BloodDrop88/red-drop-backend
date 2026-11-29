@@ -1,9 +1,12 @@
 import { AppError } from '../utils/errors.js';
 import { eligibleFrom, isEligible } from '../utils/eligibility.js';
 import * as donorProfilesRepository from '../repositories/donorProfilesRepository.js';
+import { catchUpDonor } from './matchingService.js';
 
+// Saving a location (or a first profile) can make a donor reachable: alert them about matching requests open now.
 export async function saveDonorProfile(userId, input) {
     await donorProfilesRepository.upsertDonorProfile(userId, input);
+    await catchUpDonor(userId);
 }
 
 export async function setAvailability(userId, available) {
@@ -17,4 +20,5 @@ export async function setAvailability(userId, available) {
         throw new AppError(422, 'COOLING_OFF', `You can donate again from ${from}.`, { eligibleFrom: from });
     }
     await donorProfilesRepository.setAvailable(userId, available);
+    if (available) await catchUpDonor(userId);
 }

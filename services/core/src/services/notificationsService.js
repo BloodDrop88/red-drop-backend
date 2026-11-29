@@ -19,6 +19,7 @@ export const INBOX_TEMPLATES = new Set([
     'request_expired',
     'stale_admin',
     'join_request',
+    'join_request_unmanaged',
     'join_decided',
     'org_registered',
     'org_decided',
